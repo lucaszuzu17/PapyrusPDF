@@ -1207,6 +1207,8 @@ export const pt = {
   "engine.signFileTooLarge": "Arquivo grande demais para o marcador /ByteRange.",
   "engine.signTooLong": "A assinatura PKCS#7 ({n} bytes) excedeu o espaço reservado.",
   "engine.verifyTampered": "O documento foi alterado após a assinatura (hash não confere).",
+  "engine.verifyBadRange":
+    "A assinatura deixa de fora partes do arquivo que deveria cobrir, então não protege o documento.",
   "engine.verifyBadSignature": "Assinatura criptográfica inválida para o certificado embutido.",
   "engine.verifyValid":
     "Integridade criptográfica válida (verificação offline — cadeia/revogação OCSP não consultadas).",

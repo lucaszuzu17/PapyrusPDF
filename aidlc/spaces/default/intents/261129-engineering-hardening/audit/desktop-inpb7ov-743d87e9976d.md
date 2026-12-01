@@ -12493,3 +12493,43 @@
 **Stage**: ci-pipeline
 
 ---
+
+## Review Requested
+**Timestamp**: 2026-12-01T10:30:12Z
+**Event**: REVIEW_REQUESTED
+**Stage**: code-generation
+**Reviewer**: aidlc-architecture-reviewer-agent
+**Unit**: u10-docs-refresh
+**Iteration**: 2
+**Recovery**: stale-receipt
+**Recovery Cause**: artifact
+**Artifact Fingerprint**: sha256:91ac79007241219ceb02bb56e0a8e8343d86c619343b6d127e0a717fa7da7bb6
+**Request Id**: review:79c612d06f36c2f4c7dd4f165e8739cd
+**Source Fingerprint**: cf9e1290d555aca06c7a464c9afe62582d464613b61f2a5669fe911d2871c65a
+**Unit Source Fingerprint**: sha256:72eddb992347444a1530c348022f842416dee601b0486b828dceb9a07b81fdd6
+**Review File**: .aidlc-engine/reviews/code-generation/units/u10-docs-refresh/1dfbeebac958bfc9/2.79c612d06f36c2f4c7dd4f165e8739cd.review.md
+
+---
+
+## Review Completed
+**Timestamp**: 2026-12-01T10:42:27Z
+**Event**: REVIEW_COMPLETED
+**Stage**: code-generation
+**Reviewer**: aidlc-architecture-reviewer-agent
+**Unit**: u10-docs-refresh
+**Iteration**: 2
+**Verdict**: NOT-READY
+**Reviewer Finished Before Verdict**: no
+**Review Verdict Dictated**: no
+**Request Fingerprint**: sha256:91ac79007241219ceb02bb56e0a8e8343d86c619343b6d127e0a717fa7da7bb6
+**Artifact Fingerprint**: sha256:91ac79007241219ceb02bb56e0a8e8343d86c619343b6d127e0a717fa7da7bb6
+**Request Id**: review:79c612d06f36c2f4c7dd4f165e8739cd
+**Request Source Fingerprint**: cf9e1290d555aca06c7a464c9afe62582d464613b61f2a5669fe911d2871c65a
+**Source Fingerprint**: cf9e1290d555aca06c7a464c9afe62582d464613b61f2a5669fe911d2871c65a
+**Source Listing**: sha256:e481dfdb9345807d3c740fc355face0402984d1db325d1b4cea561474d22477e
+**Unit Source Fingerprint**: sha256:72eddb992347444a1530c348022f842416dee601b0486b828dceb9a07b81fdd6
+**Review Record**: .aidlc-engine/reviews/code-generation/units/u10-docs-refresh/1dfbeebac958bfc9/2.json
+**Review Record Digest**: sha256:4e01e14e9c5fb81f0ef161f5f4c373d28669a89e35a1cad9fea3e081979a0753
+**Testing Contract**: sha256:d7d0b9f9865c8a4e14a18d40793046f7f7b3fa59a85b427f4e6d3c3b07b47c68
+
+---

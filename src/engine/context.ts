@@ -29,6 +29,7 @@ export class EngineContext {
   baselineBytes: Uint8Array | null = null;
   saveUndoStack: Uint8Array[] = [];
   saveRedoStack: Uint8Array[] = [];
+  readonly rewrittenSnapshots = new WeakSet<Uint8Array>(); // the ones of a signed document that could not append
   // Digital signatures (ADR-006): a signed document is saved by appending its changes.
   signed = false; // the open document has at least one signature
   needsFullRewrite = false; // a rewriting action ran on the signed document since it was opened or saved

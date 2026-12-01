@@ -17,7 +17,7 @@
 ## Warnings
 
 - The GitHub workflows have never run: nothing was committed or pushed. NFR1 (check duration) is measured on the first pull request.
-- The repairs of signed saves and of large signed files (U10 code-summary.md) were made after U10's review and had no independent review.
+- The repairs of signed saves and of large signed files were reviewed independently (review 2 of U10): the two Major problems it found next to them were repaired, and that last repair had no review of its own.
 - The upgrade was tried with the names and values 1.0.2 writes, not with a real 1.0.2 profile; no real printer and no Windows 10 were used.
 - Two instabilities have no known cause: the coverage run that sometimes hangs, and the paragraph editor that three times did not open in click-through runs.
 

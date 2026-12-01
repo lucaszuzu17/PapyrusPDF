@@ -1203,6 +1203,8 @@ export const en: Record<I18nKey, string> = {
   "engine.signFileTooLarge": "The file is too large for the /ByteRange marker.",
   "engine.signTooLong": "The PKCS#7 signature ({n} bytes) does not fit in the reserved space.",
   "engine.verifyTampered": "The document was changed after it was signed (the hash does not match).",
+  "engine.verifyBadRange":
+    "The signature leaves out parts of the file that it should cover, so it does not protect the document.",
   "engine.verifyBadSignature": "The cryptographic signature is not valid for the embedded certificate.",
   "engine.verifyValid": "Cryptographic integrity is valid (offline check: chain and OCSP revocation not consulted).",
   "engine.verifyLaterChanges":

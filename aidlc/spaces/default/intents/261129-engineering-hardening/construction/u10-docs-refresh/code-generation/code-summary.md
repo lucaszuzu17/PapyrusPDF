@@ -18,13 +18,24 @@
 - **Fix:** src/renderer/src/restore-drafts.ts, used by state/use-recovery.ts. The document opens with unsaved changes (`markModified`), is saved at once as a draft of the new session, and only then the old draft is removed; a draft that was not opened stays and is still offered. The click-through build has crash recovery switched off, so the restore button itself was not clicked; the steps and the wiring are tested in Node.
 - Header comments of src/engine/sign.ts and comment-summary.ts corrected (comments only).
 
-## Repair of Signed Saves (after the review, from its Major finding; by the lead; not reviewed)
+## Repair of Signed Saves (after the review, from its Major finding; by the lead; reviewed in review 2)
 
 - **Found by the review:** a recovery draft of a signed PDF was a rewritten copy, so a restored one had lost its signatures with no warning.
 - **Found while checking it (Critical, introduced in U5, never released):** MuPDF counts changes as written once a document's bytes are written for anything. Change a signed PDF, let the 45-second auto-save, an export, a space audit or a signed copy run, then save: the change was left out of the file, silently.
 - **Failing first:** test/signed-drafts.test.ts, 11 of 11 failed. `draftBytes` did not exist yet, so 7 of them failed for that reason; the loss itself was shown on the old code by a separate run (`peekBytes`, a compressed copy and an incremental read before the save each lost the note).
 - **Fix:** src/engine/append-changes.ts copies the changed objects into a copy of the original bytes; the copy is written, read back and compared with the open document, and an unfaithful copy is refused (then the next save rewrites, with the warning). src/engine/topics/save.ts (`peekBytes`, new `draftBytes`), optimize.ts, core.ts, engine-actions.ts, api.ts and use-recovery.ts use it. Tried on 23 sample files, signed and changed: signatures valid and the note present in 21; the other two are the fault below.
 - **Found on the way (from before this work):** a signed file over about 16 MB could be reported as changed after it was signed, because positions were read as 32-bit floats (src/engine/sign-verify.ts). Regression test first (failed at 17,000,001 bytes), then fixed.
+
+## Repair After Review 2 (asked for by the person; by the lead)
+
+Review 2 found no loss and no false "valid" in the two repairs, and two Major problems next to them. Both were reproduced by tests that failed first.
+
+- **Undo and redo across a save of a signed PDF:** the document was put aside as a rewritten copy, so undo, redo and save broke the signature with no warning. It is now put aside in its appended form; one that must be rewritten is remembered as such, so the warning comes (src/engine/topics/save.ts, context.ts). 3 tests in test/signed-save.test.ts.
+- **False "valid" (from before this work):** a signature whose /ByteRange left out more than its own /Contents was reported as valid, even after the part left out was changed. Such a range is now invalid, with its own message in the three languages (src/engine/sign-verify.ts, engine.verifyBadRange). 9 tests in test/signature-range.test.ts, 7 of them failed before.
+- **Minor, done:** ranges with numbers that are not whole, or more than four of them, are refused (same change).
+- **Minor, left:** drafts of signed files over 25 MB are prepared and dropped (in Known gaps of docs/ARCHITECTURE.md); MuPDF prints warnings to the console after an undo, with the right file saved; `holdsAllOf` does not notice an object removed with `deleteObject`, which the app never calls.
+- **Found on the way:** the new test file was not in package.json, so it did not run. A test in test/tooling.test.ts now fails when a test file is missing from either list.
+- This repair was not reviewed again.
 
 ## Newcomer's Set-up (D1)
 
@@ -50,5 +61,4 @@
 
 - Click-through tests click Portuguese labels and follow the Windows language, so the manual GitHub workflow would fail on GitHub's English machines (handled in the CI Pipeline step).
 - The hint for header and footer shows only the Portuguese placeholders in all languages.
-- No test notices a `*.test.ts` file missing from both script lists.
 - The others are in "Known gaps" of docs/ARCHITECTURE.md.

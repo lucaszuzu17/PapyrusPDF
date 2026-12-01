@@ -132,6 +132,25 @@ export function scratch(ctx: EngineContext, bytes: Uint8Array): mupdf.PDFDocumen
   return d;
 }
 
+/**
+ * The current document, put aside by undo or redo across a save. A signed document that can append is kept in its
+ * appended form, so that its signatures are still valid when it comes back. One that has to be rewritten is
+ * remembered as such, so that the app still warns before the next save.
+ */
+function setAside(ctx: EngineContext, stack: Uint8Array[]): void {
+  const bytes = draftBytes(ctx);
+  if (ctx.engine.saveMode() === "rewrite") ctx.rewrittenSnapshots.add(bytes);
+  if (bytes.length <= 15_000_000) pushSaveSnapshot(stack, bytes);
+}
+
+/** Goes back, or forward, to a snapshot taken across a save. */
+function reopenSnapshot(ctx: EngineContext, bytes: Uint8Array): void {
+  openKeepingSaveHistory(ctx, bytes, ctx.title, ctx.password);
+  ctx.needsFullRewrite = ctx.signed && ctx.rewrittenSnapshots.has(bytes);
+  ctx.baselineBytes = bytes;
+  ctx.modified = true;
+}
+
 export function undo(ctx: EngineContext): DocInfo {
   if (ctx.d().canUndo()) {
     ctx.d().undo();
@@ -140,12 +159,8 @@ export function undo(ctx: EngineContext): DocInfo {
     return ctx.engine.info();
   }
   if (ctx.saveUndoStack.length > 0) {
-    const cur = ctx.engine.peekBytes();
-    if (cur.length <= 15_000_000) pushSaveSnapshot(ctx.saveRedoStack, cur);
-    const prev = ctx.saveUndoStack.pop()!;
-    openKeepingSaveHistory(ctx, prev, ctx.title, ctx.password);
-    ctx.baselineBytes = prev;
-    ctx.modified = true;
+    setAside(ctx, ctx.saveRedoStack);
+    reopenSnapshot(ctx, ctx.saveUndoStack.pop()!);
   }
   return ctx.engine.info();
 }
@@ -158,12 +173,8 @@ export function redo(ctx: EngineContext): DocInfo {
     return ctx.engine.info();
   }
   if (ctx.saveRedoStack.length > 0) {
-    const cur = ctx.engine.peekBytes();
-    if (cur.length <= 15_000_000) pushSaveSnapshot(ctx.saveUndoStack, cur);
-    const next = ctx.saveRedoStack.pop()!;
-    openKeepingSaveHistory(ctx, next, ctx.title, ctx.password);
-    ctx.baselineBytes = next;
-    ctx.modified = true;
+    setAside(ctx, ctx.saveUndoStack);
+    reopenSnapshot(ctx, ctx.saveRedoStack.pop()!);
   }
   return ctx.engine.info();
 }

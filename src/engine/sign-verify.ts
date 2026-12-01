@@ -34,14 +34,18 @@ export function verifyPdfSignatures(
       if (!brObj.isArray() || brObj.length < 4 || ctObj.isNull()) return;
 
       // through the text: asNumber gives a 32-bit float, which is not exact for positions after about 16 MB
-      const [b0, b1, b2, b3] = [0, 1, 2, 3].map((i) => Number(brObj.get(i).resolve().toString()));
+      const range: number[] = [];
+      brObj.forEach((v) => {
+        range.push(Number(v.resolve().toString()));
+      });
+      const [b0, b1, b2, b3] = range;
       const subFilter = resolved.get("SubFilter").isName() ? resolved.get("SubFilter").asName() : "";
       const reason = resolved.get("Reason").isString() ? resolved.get("Reason").asString() : "";
       const location = resolved.get("Location").isString() ? resolved.get("Location").asString() : "";
       const mDate = resolved.get("M").isString() ? resolved.get("M").asString() : "";
 
-      const coversWholeDocument = b0 === 0 && b2 + b3 === pdfBytes.length && b1 > 0 && b2 > b1;
-      const rangeValid = b0 >= 0 && b1 >= 0 && b2 >= b0 + b1 && b3 >= 0 && b2 + b3 <= pdfBytes.length;
+      const rangeValid = leavesOutOnly(range, pdfBytes, ctObj);
+      const coversWholeDocument = rangeValid && b2 + b3 === pdfBytes.length;
 
       let signerName = resolved.get("Name").isString()
         ? resolved.get("Name").asString()
@@ -80,7 +84,8 @@ export function verifyPdfSignatures(
           validFrom = leaf.validity.notBefore.toISOString();
           validTo = leaf.validity.notAfter.toISOString();
 
-          if (rangeValid && rawCap) {
+          if (!rangeValid) note = translate(lang, "engine.verifyBadRange");
+          else if (rawCap) {
             const part1 = pdfBytes.subarray(b0, b0 + b1);
             const part2 = pdfBytes.subarray(b2, b2 + b3);
             const signedBytes = new Uint8Array(part1.length + part2.length);
@@ -237,6 +242,23 @@ export function documentHasSignatures(doc: mupdf.PDFDocument): boolean {
     found = true;
   });
   return found;
+}
+
+/**
+ * Does the /ByteRange cover the file from its first byte, leaving out nothing but the signature's own /Contents
+ * (a hexadecimal string, with its "<" and ">")? Whatever else it left out could be changed and still look signed.
+ */
+function leavesOutOnly(range: number[], file: Uint8Array, contents: mupdf.PDFObject): boolean {
+  const [b0, b1, b2, b3] = range;
+  if (range.length !== 4 || !range.every((n) => Number.isSafeInteger(n) && n >= 0)) return false;
+  if (b0 !== 0 || b2 < b1 + 2 || b2 + b3 > file.length || !contents.isString()) return false;
+  if (file[b1] !== 0x3c || file[b2 - 1] !== 0x3e) return false;
+  const hex = Buffer.from(file.buffer, file.byteOffset + b1 + 1, b2 - b1 - 2)
+    .toString("latin1")
+    .replace(/\s/g, "");
+  if (!/^[0-9a-f]*$/i.test(hex)) return false;
+  const left = Buffer.from(hex.length % 2 ? `${hex}0` : hex, "hex");
+  return left.equals(contents.asByteString());
 }
 
 /** Cuts off the zero padding after the root DER object (standard in /Contents of PDF signatures). */

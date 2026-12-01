@@ -1212,6 +1212,8 @@ export const es: Record<I18nKey, string> = {
   "engine.signFileTooLarge": "Archivo demasiado grande para el marcador /ByteRange.",
   "engine.signTooLong": "La firma PKCS#7 ({n} bytes) superó el espacio reservado.",
   "engine.verifyTampered": "El documento se modificó después de la firma (el hash no coincide).",
+  "engine.verifyBadRange":
+    "La firma deja fuera partes del archivo que debería cubrir, así que no protege el documento.",
   "engine.verifyBadSignature": "La firma criptográfica no es válida para el certificado incluido.",
   "engine.verifyValid":
     "Integridad criptográfica válida (verificación sin conexión: cadena y revocación OCSP no consultadas).",

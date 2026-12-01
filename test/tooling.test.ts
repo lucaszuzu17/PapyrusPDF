@@ -3,7 +3,7 @@
 // simple block layout these files use.
 // node --test test/tooling.test.ts
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -495,4 +495,14 @@ test("the formatter and editor settings match the team style", () => {
     'missing "end_of_line = lf"',
     'missing "charset = utf-8"',
   ]);
+});
+
+test("every test file runs in both test commands", () => {
+  const { scripts } = JSON.parse(readRepoFile("package.json")) as { scripts: Record<string, string> };
+  const files = readdirSync(join(ROOT, "test")).filter((f) => f.endsWith(".test.ts"));
+  assert.ok(files.length > 30);
+  for (const name of ["test", "test:coverage"]) {
+    const listed = scripts[name].split(" ").filter((x) => x.startsWith("test/"));
+    assert.deepEqual(listed.sort(), files.map((f) => `test/${f}`).sort(), name);
+  }
 });

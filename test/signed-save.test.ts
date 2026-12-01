@@ -217,3 +217,54 @@ test("a signed PDF over the 15 MB snapshot limit verifies as valid without passi
     e.close();
   }
 });
+
+for (const times of [1, 2]) {
+  test(`regression: undo and redo across a save of a signed PDF (${times}x), then a save, keep the signature valid`, () => {
+    const e = new PdfEngine();
+    try {
+      e.open(signedPdf(), "signed");
+      e.addAnnotation(0, { kind: "Text", at: [100, 100], contents: "kept" });
+      const first = e.save();
+      for (let i = 0; i < times; i++) {
+        e.undo();
+        assert.equal(e.annotations(0).filter((a) => a.kind === "Text").length, 0);
+        assert.equal(e.redo().saveMode, "incremental");
+      }
+      const again = e.save();
+      assert.ok(startsWith(again, first), "what is on disk is kept");
+      assert.deepEqual(
+        new PdfEngine().verifySignatures(again).map((x) => x.status),
+        ["valid"],
+      );
+      e.open(again, "check");
+      assert.deepEqual(
+        e
+          .annotations(0)
+          .filter((a) => a.kind === "Text")
+          .map((a) => a.contents),
+        ["kept"],
+      );
+    } finally {
+      e.close();
+    }
+  });
+}
+
+test("regression: redo across a save, back to a document that has to be rewritten, still warns before the next save", () => {
+  const e = new PdfEngine();
+  try {
+    e.open(signedPdf(sample(2)), "signed");
+    e.addAnnotation(0, { kind: "Text", at: [100, 100], contents: "kept" });
+    e.save();
+    e.deletePages([1]);
+    assert.equal(e.undo().pageCount, 2);
+    assert.equal(e.saveMode(), "rewrite");
+    assert.equal(e.undo().saveMode, "incremental", "back at the signed file, before the note");
+    assert.equal(e.annotations(0).filter((a) => a.kind === "Text").length, 0);
+    assert.equal(e.redo().saveMode, "rewrite", "what was put aside is a rewritten form");
+    e.undo();
+    assert.equal(e.redo().saveMode, "rewrite", "also the second time");
+  } finally {
+    e.close();
+  }
+});
