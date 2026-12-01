@@ -1,0 +1,30 @@
+{
+  "stage": "code-generation",
+  "unit": "u3-formatting-pass",
+  "version": 1,
+  "writes": [
+    { "path": "src/" },
+    { "path": "build/make-icon.ts" },
+    { "path": "biome.json" },
+    { "path": "biome.jsonc" },
+    { "path": ".editorconfig" },
+    { "path": ".github/workflows/ci.yml" },
+    { "path": "test/e2e.mjs" },
+    { "path": "test/run-e2e.mjs" },
+    { "path": "test/fixtures.ts" },
+    { "path": "test/engine.test.ts" },
+    { "path": "test/features.test.ts" },
+    { "path": "test/i18n.test.ts" },
+    { "path": "test/new-features.test.ts" },
+    { "path": "test/ocr-neural.test.ts" },
+    { "path": "test/pacote-a.test.ts" },
+    { "path": "test/print.test.ts" },
+    { "path": "test/protecao.test.ts" },
+    { "path": "test/review.test.ts" },
+    { "path": "test/text-editing.test.ts" },
+    { "path": "test/tier1.test.ts" },
+    { "path": "test/tier2.test.ts" },
+    { "path": "test/docs.test.ts" },
+    { "path": "test/tooling.test.ts" }
+  ]
+}

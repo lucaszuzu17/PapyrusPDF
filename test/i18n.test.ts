@@ -1,14 +1,21 @@
-// Testes de internacionalização (pt, en, es + detecção automática do idioma do sistema).
+// Internationalisation tests (pt, en, es + automatic detection of the system language).
 // node --test test/i18n.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DICTS, defaultOcrLang, formatBytes, formatDecimal, localeTag, resolveLang, translate,
-  type I18nKey, type UiLang,
+  DICTS,
+  defaultOcrLang,
+  formatBytes,
+  formatDecimal,
+  localeTag,
+  resolveLang,
+  translate,
+  type I18nKey,
+  type UiLang,
 } from "../src/shared/i18n.ts";
 import { passwordStrength } from "../src/renderer/src/password.ts";
 
-test("resolveLang segue o idioma do sistema em modo auto e respeita seleção manual", () => {
+test("resolveLang follows the system language in auto mode and respects a manual choice", () => {
   assert.equal(resolveLang("auto", "pt-BR"), "pt");
   assert.equal(resolveLang("auto", "pt-PT"), "pt");
   assert.equal(resolveLang("auto", "es-ES"), "es");
@@ -16,17 +23,17 @@ test("resolveLang segue o idioma do sistema em modo auto e respeita seleção ma
   assert.equal(resolveLang("auto", "es-419"), "es");
   assert.equal(resolveLang("auto", "en-US"), "en");
   assert.equal(resolveLang("auto", "en-GB"), "en");
-  assert.equal(resolveLang("auto", "fr-FR"), "en"); // fallback padrão → inglês
+  assert.equal(resolveLang("auto", "fr-FR"), "en"); // default fallback → English
   assert.equal(resolveLang("auto", ""), "en");
   assert.equal(resolveLang(undefined, "es-AR"), "es");
 
-  // override manual ignora idioma do sistema
+  // manual override ignores the system language
   assert.equal(resolveLang("en", "pt-BR"), "en");
   assert.equal(resolveLang("es", "en-US"), "es");
   assert.equal(resolveLang("pt", "es-ES"), "pt");
 });
 
-test("localeTag, defaultOcrLang e formatação numérica respeitam o idioma", () => {
+test("localeTag, defaultOcrLang and number formatting respect the language", () => {
   assert.equal(localeTag("pt"), "pt-BR");
   assert.equal(localeTag("en"), "en-US");
   assert.equal(localeTag("es"), "es-ES");
@@ -43,25 +50,25 @@ test("localeTag, defaultOcrLang e formatação numérica respeitam o idioma", ()
   assert.equal(formatBytes(2 * 1048576, "pt"), "2,0 MB");
 });
 
-test("dicionários pt, en e es possuem exatamente as mesmas chaves, não vazias, e interpolação funciona", () => {
+test("the pt, en and es dictionaries have exactly the same keys, none empty, and interpolation works", () => {
   const ptKeys = Object.keys(DICTS.pt).sort();
   for (const lang of ["pt", "en", "es"] as UiLang[]) {
     const keys = Object.keys(DICTS[lang]).sort();
-    assert.deepEqual(keys, ptKeys, `chaves divergentes em ${lang}`);
+    assert.deepEqual(keys, ptKeys, `different keys in ${lang}`);
     for (const k of ptKeys as I18nKey[]) {
       const val = DICTS[lang][k];
-      assert.ok(typeof val === "string" && val.trim().length > 0, `chave vazia: ${lang}.${k}`);
+      assert.ok(typeof val === "string" && val.trim().length > 0, `empty key: ${lang}.${k}`);
     }
   }
 
-  // interpolação substitui variáveis e preserva marcadores literais de PDF ({p}, {n}, etc.)
+  // interpolation replaces variables and preserves literal PDF placeholders ({p}, {n}, etc.)
   assert.equal(translate("en", "app.scannedSome", { n: 3 }), "3 page(s) appear to be scanned.");
   assert.equal(translate("es", "app.scannedSome", { n: 3 }), "3 página(s) parecen escaneadas.");
   assert.equal(translate("pt", "app.scannedSome", { n: 3 }), "3 página(s) parecem escaneadas.");
   assert.match(translate("en", "feat.hfTokens"), /\{p\}.*\{total\}/);
 });
 
-test("passwordStrength traduz rótulos e dicas para pt, en e es", () => {
+test("passwordStrength translates labels and tips to pt, en and es", () => {
   assert.equal(passwordStrength("123456", "pt").label, "Muito fraca");
   assert.equal(passwordStrength("123456", "en").label, "Very weak");
   assert.equal(passwordStrength("123456", "es").label, "Muy débil");

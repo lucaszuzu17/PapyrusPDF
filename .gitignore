@@ -1,7 +1,9 @@
 # dependências e saídas de compilação
 node_modules/
 out/
+out-test/
 dist/
+dist-test/
 
 # gerados pelos testes
 test/out/

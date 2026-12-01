@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Report a security vulnerability / Relatar uma vulnerabilidade de segurança"
+    url: "https://github.com/lucaszuzu17/PapyrusPDF/security/policy"
+    about: "Do not open a public issue for a vulnerability. Follow SECURITY.md to report it privately. / Não abra uma issue pública para uma vulnerabilidade. Siga o SECURITY.pt-BR.md para relatar de forma privada."

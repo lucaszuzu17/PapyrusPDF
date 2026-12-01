@@ -1,0 +1,21 @@
+# Dependabot version updates: once a week it opens pull requests that raise outdated npm
+# packages and GitHub Actions. Each one goes through the CI pull request check like any other
+# change. Security alerts are switched on separately by the owner in the repository settings
+# (see CONTRIBUTING.md, "Maintainer settings").
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "ci(deps)"

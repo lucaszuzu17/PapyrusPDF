@@ -1,18 +1,26 @@
-// Fontes instaladas no Windows, procuradas pelo nome PostScript que aparece no PDF.
-// Usado na edição de texto quando a fonte embutida no documento não tem alguma letra.
+// Fonts installed in Windows, looked up by the PostScript name that appears in the PDF.
+// Used in text editing when the font embedded in the document lacks some letter.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { type Dirent, existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { fontKey, fontStyle, isSymbolicFont } from "../engine/fontname.ts";
 
-interface Entry { key: string; family: string; bold: boolean; italic: boolean; file: string; subfont: number }
+interface Entry {
+  key: string;
+  family: string;
+  bold: boolean;
+  italic: boolean;
+  file: string;
+  subfont: number;
+}
 
 const KEYS = [
   "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
   "HKCU\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
 ];
 
-const STYLE_TAIL = /\s+(bold|italic|oblique|regular|semibold|demibold|demi|black|heavy|light|extralight|ultralight|semilight|extrabold|ultrabold|medium|thin|condensed|narrow|book|roman)\b.*$/i;
+const STYLE_TAIL =
+  /\s+(bold|italic|oblique|regular|semibold|demibold|demi|black|heavy|light|extralight|ultralight|semilight|extrabold|ultrabold|medium|thin|condensed|narrow|book|roman)\b.*$/i;
 
 let entries: Entry[] | null = null;
 
@@ -25,28 +33,65 @@ function pushName(list: Entry[], rawName: string, file: string, subfont: number)
   list.push({ key: fontKey(n), family: family.toLowerCase(), bold, italic, file, subfont });
 }
 
-// Nomes de arquivo curtos do Windows (usados como fallback se o `reg query` falhar/atrasar).
+// Short Windows file names (used as a fallback if `reg query` fails or is late).
 const KNOWN_WIN_FILES: Record<string, string> = {
-  arial: "Arial", arialbd: "Arial Bold", ariali: "Arial Italic", arialbi: "Arial Bold Italic",
-  calibri: "Calibri", calibrib: "Calibri Bold", calibrii: "Calibri Italic", calibriz: "Calibri Bold Italic",
-  cambria: "Cambria", cambriab: "Cambria Bold", cambriai: "Cambria Italic", cambriaz: "Cambria Bold Italic",
-  consola: "Consolas", consolab: "Consolas Bold", consolai: "Consolas Italic", consolaz: "Consolas Bold Italic",
-  cour: "Courier New", courbd: "Courier New Bold", couri: "Courier New Italic", courbi: "Courier New Bold Italic",
-  segoeui: "Segoe UI", segoeuib: "Segoe UI Bold", segoeuii: "Segoe UI Italic", segoeuiz: "Segoe UI Bold Italic",
-  seguisym: "Segoe UI Symbol", seguiemj: "Segoe UI Emoji",
-  times: "Times New Roman", timesbd: "Times New Roman Bold", timesi: "Times New Roman Italic", timesbi: "Times New Roman Bold Italic",
-  verdana: "Verdana", verdanab: "Verdana Bold", verdanai: "Verdana Italic", verdanaz: "Verdana Bold Italic",
-  tahoma: "Tahoma", tahomabd: "Tahoma Bold", georgia: "Georgia", georgiab: "Georgia Bold",
-  georgiai: "Georgia Italic", georgiaz: "Georgia Bold Italic", symbol: "Symbol",
+  arial: "Arial",
+  arialbd: "Arial Bold",
+  ariali: "Arial Italic",
+  arialbi: "Arial Bold Italic",
+  calibri: "Calibri",
+  calibrib: "Calibri Bold",
+  calibrii: "Calibri Italic",
+  calibriz: "Calibri Bold Italic",
+  cambria: "Cambria",
+  cambriab: "Cambria Bold",
+  cambriai: "Cambria Italic",
+  cambriaz: "Cambria Bold Italic",
+  consola: "Consolas",
+  consolab: "Consolas Bold",
+  consolai: "Consolas Italic",
+  consolaz: "Consolas Bold Italic",
+  cour: "Courier New",
+  courbd: "Courier New Bold",
+  couri: "Courier New Italic",
+  courbi: "Courier New Bold Italic",
+  segoeui: "Segoe UI",
+  segoeuib: "Segoe UI Bold",
+  segoeuii: "Segoe UI Italic",
+  segoeuiz: "Segoe UI Bold Italic",
+  seguisym: "Segoe UI Symbol",
+  seguiemj: "Segoe UI Emoji",
+  times: "Times New Roman",
+  timesbd: "Times New Roman Bold",
+  timesi: "Times New Roman Italic",
+  timesbi: "Times New Roman Bold Italic",
+  verdana: "Verdana",
+  verdanab: "Verdana Bold",
+  verdanai: "Verdana Italic",
+  verdanaz: "Verdana Bold Italic",
+  tahoma: "Tahoma",
+  tahomabd: "Tahoma Bold",
+  georgia: "Georgia",
+  georgiab: "Georgia Bold",
+  georgiai: "Georgia Italic",
+  georgiaz: "Georgia Bold Italic",
+  symbol: "Symbol",
 };
 
 function scanDir(dir: string, knownFiles: Set<string>, list: Entry[], depth = 0): void {
   if (depth > 2 || !existsSync(dir)) return;
-  let items;
-  try { items = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  let items: Dirent[];
+  try {
+    items = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
   for (const it of items) {
     const full = join(dir, it.name);
-    if (it.isDirectory()) { scanDir(full, knownFiles, list, depth + 1); continue; }
+    if (it.isDirectory()) {
+      scanDir(full, knownFiles, list, depth + 1);
+      continue;
+    }
     if (!/\.(ttf|otf|ttc)$/i.test(it.name)) continue;
     const norm = full.toLowerCase();
     if (knownFiles.has(norm)) continue;
@@ -57,7 +102,14 @@ function scanDir(dir: string, knownFiles: Set<string>, list: Entry[], depth = 0)
       pushName(list, knownName, full, 0);
     } else {
       const st = fontStyle(stem);
-      list.push({ key: fontKey(stem), family: st.family.toLowerCase(), bold: st.bold, italic: st.italic, file: full, subfont: 0 });
+      list.push({
+        key: fontKey(stem),
+        family: st.family.toLowerCase(),
+        bold: st.bold,
+        italic: st.italic,
+        file: full,
+        subfont: 0,
+      });
     }
   }
 }
@@ -69,7 +121,11 @@ function load(): Entry[] {
   const fontsDir = join(process.env.WINDIR ?? "C:\\Windows", "Fonts");
   for (const key of KEYS) {
     let out = "";
-    try { out = execFileSync("reg", ["query", key], { encoding: "utf8", windowsHide: true, timeout: 15000 }); } catch { continue; }
+    try {
+      out = execFileSync("reg", ["query", key], { encoding: "utf8", windowsHide: true, timeout: 15000 });
+    } catch {
+      continue;
+    }
     for (const line of out.split(/\r?\n/)) {
       // "    Arial Bold (TrueType)    REG_SZ    arialbd.ttf"
       const m = /^\s{2,}(.+?)\s+REG_SZ\s+(.+?)\s*$/.exec(line);
@@ -78,7 +134,9 @@ function load(): Entry[] {
       if (!/\.(ttf|otf|ttc)$/i.test(file)) continue;
       knownFiles.add(file.toLowerCase());
       const names = m[1].replace(/\s*\((TrueType|OpenType)\)\s*$/i, "").split(/\s+&\s+/);
-      names.forEach((n, subfont) => pushName(list, n, file, subfont));
+      names.forEach((n, subfont) => {
+        pushName(list, n, file, subfont);
+      });
     }
   }
   scanDir(fontsDir, knownFiles, list, 2);
@@ -94,9 +152,9 @@ function load(): Entry[] {
 const cache = new Map<string, { data: Uint8Array; subfont: number; file: string } | null>();
 
 /**
- * Arquivo de uma fonte do Windows equivalente à do PDF ("BCDEEE+Calibri-Bold" → calibrib.ttf).
- * Procura primeiro o nome completo com estilo; depois a família com o mesmo negrito e itálico,
- * e por fim outro peso da mesma família antes de desistir.
+ * File of a Windows font equivalent to the PDF's ("BCDEEE+Calibri-Bold" → calibrib.ttf).
+ * Looks first for the full name with the style; then for the family with the same bold and italic,
+ * and at last for another weight of the same family before giving up.
  */
 export function findSystemFont(pdfName: string): { data: Uint8Array; subfont: number; file: string } | null {
   if (process.platform !== "win32") return null;
@@ -108,15 +166,20 @@ export function findSystemFont(pdfName: string): { data: Uint8Array; subfont: nu
   const famTight = fam.replace(/\s/g, "");
   const wantSym = isSymbolicFont(pdfName);
   const eligible = list.filter((e) => wantSym || !isSymbolicFont(e.family));
-  const hit = eligible.find((e) => e.key === key)
-    ?? eligible.find((e) => e.family === fam && e.bold === st.bold && e.italic === st.italic)
-    ?? eligible.find((e) => e.family.replace(/\s/g, "") === famTight && e.bold === st.bold && e.italic === st.italic)
-    ?? eligible.find((e) => e.family === fam && e.bold === st.bold && !e.italic)
-    ?? eligible.find((e) => e.family === fam && !e.bold && !e.italic)
-    ?? eligible.find((e) => e.family.replace(/\s/g, "") === famTight && !e.bold && !e.italic);
+  const hit =
+    eligible.find((e) => e.key === key) ??
+    eligible.find((e) => e.family === fam && e.bold === st.bold && e.italic === st.italic) ??
+    eligible.find((e) => e.family.replace(/\s/g, "") === famTight && e.bold === st.bold && e.italic === st.italic) ??
+    eligible.find((e) => e.family === fam && e.bold === st.bold && !e.italic) ??
+    eligible.find((e) => e.family === fam && !e.bold && !e.italic) ??
+    eligible.find((e) => e.family.replace(/\s/g, "") === famTight && !e.bold && !e.italic);
   let found: { data: Uint8Array; subfont: number; file: string } | null = null;
   if (hit && existsSync(hit.file)) {
-    try { found = { data: new Uint8Array(readFileSync(hit.file)), subfont: hit.subfont, file: hit.file }; } catch { found = null; }
+    try {
+      found = { data: new Uint8Array(readFileSync(hit.file)), subfont: hit.subfont, file: hit.file };
+    } catch {
+      found = null;
+    }
   }
   cache.set(pdfName, found);
   return found;

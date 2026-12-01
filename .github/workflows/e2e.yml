@@ -1,0 +1,42 @@
+# Click-through (end-to-end) tests, run by hand from the Actions tab ("Run workflow").
+# They are not a pull request check yet: they join the pull request checks once they run
+# reliably on GitHub's machines. Before a release they also run on the packaged build
+# (`npm run e2e:dist`, see docs/RELEASING.md). No secrets are needed.
+name: E2E (manual)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: Click-through tests (Windows, Node 24)
+    runs-on: windows-latest
+    # Five scenarios, each allowed up to 5 minutes by test/run-e2e.mjs, plus install and build.
+    timeout-minutes: 45
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build and run the click-through tests
+        run: npm run e2e
+
+      - name: Upload the screenshots
+        # Uploaded even when a scenario fails, so the screenshots show where it stopped.
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: test/e2e-out
+          if-no-files-found: warn

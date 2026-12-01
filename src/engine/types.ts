@@ -1,6 +1,6 @@
-// Tipos compartilhados entre o motor (MuPDF) e a interface.
-// Todas as coordenadas de página estão no "espaço de página" do MuPDF:
-// pontos (1/72"), origem no canto superior esquerdo, y para baixo.
+// Types shared by the engine (MuPDF) and the interface.
+// Every page coordinate is in MuPDF's "page space":
+// points (1/72"), origin at the top left corner, y down.
 
 export type Rect = [number, number, number, number];
 export type Quad = [number, number, number, number, number, number, number, number];
@@ -8,7 +8,7 @@ export type Point = [number, number];
 export type RGB = [number, number, number];
 
 export interface PageInfo {
-  x: number; // origem da página (pode não ser 0 quando há CropBox)
+  x: number; // page origin (may not be 0 when there is a CropBox)
   y: number;
   width: number;
   height: number;
@@ -29,8 +29,21 @@ export interface DocInfo {
   canUndo: boolean;
   canRedo: boolean;
   dirty: boolean;
-  encrypted: boolean; // tem senha de abertura e/ou restrições
+  encrypted: boolean; // has an open password and/or restrictions
+  /** The document has at least one digital signature (a signature field with a value). */
+  signed: boolean;
+  /** How the next save writes the file (see `SaveMode`). */
+  saveMode: SaveMode;
 }
+
+/**
+ * How `PdfEngine.save()` writes the file:
+ * - `"normal"`: an unsigned document, rewritten and compacted as always;
+ * - `"incremental"`: a signed document whose changes are appended, so its signatures stay valid;
+ * - `"rewrite"`: a signed document rewritten from scratch, so its signatures will no longer be valid
+ *   (a rewriting action ran since it was opened or last saved, or this file cannot be appended to).
+ */
+export type SaveMode = "normal" | "incremental" | "rewrite";
 
 export interface TextChar {
   c: string;
@@ -43,7 +56,7 @@ export interface TextLine {
   font: string;
   size: number;
   color: RGB;
-  origin: Point; // linha de base do primeiro caractere
+  origin: Point; // baseline of the first character
   chars: TextChar[];
 }
 
@@ -53,12 +66,21 @@ export interface TextBlock {
 }
 
 export type AnnotKind =
-  | "Highlight" | "Underline" | "StrikeOut" | "Squiggly"
-  | "Text" | "FreeText" | "Ink" | "Square" | "Circle" | "Line"
-  | "Stamp" | "Redact";
+  | "Highlight"
+  | "Underline"
+  | "StrikeOut"
+  | "Squiggly"
+  | "Text"
+  | "FreeText"
+  | "Ink"
+  | "Square"
+  | "Circle"
+  | "Line"
+  | "Stamp"
+  | "Redact";
 
 export interface AnnotInfo {
-  id: number; // número do objeto PDF (estável enquanto o documento está aberto)
+  id: number; // number of the PDF object (stable while the document is open)
   kind: string;
   rect: Rect;
   contents: string;
@@ -94,27 +116,27 @@ export interface SearchHit {
 
 export interface EditTextRequest {
   page: number;
-  area: Rect;        // região do texto original (removido)
-  areas?: Rect[];    // retângulos por linha (evita apagar texto vizinho em tabelas/colunas)
-  text: string;      // texto novo; "\n" quebra linha
-  origin: Point;     // linha de base da primeira linha
+  area: Rect; // region of the original text (removed)
+  areas?: Rect[]; // rectangles per line (avoids erasing neighbouring text in tables/columns)
+  text: string; // new text; "\n" breaks the line
+  origin: Point; // baseline of the first line
   size: number;
   color: RGB;
-  font: string;      // nome da fonte original (mapeado para uma Base-14)
-  maxWidth?: number; // quebra automática de linha
+  font: string; // name of the original font (mapped to a Base-14 one)
+  maxWidth?: number; // automatic line wrap
   lineHeight?: number;
   align?: "left" | "center" | "right";
-  erase?: boolean;   // padrão true; false = apenas inserir texto novo sem redigir área
+  erase?: boolean; // default true; false = only insert new text without redacting the area
 }
 
-/** Resultado da edição de texto: quais fontes foram usadas no trecho novo. */
+/** Result of a text edit: which fonts the new part used. */
 export interface EditTextResult {
   info: DocInfo;
   fonts: {
-    original: string | null; // fonte embutida no próprio documento
-    system: string | null;   // fonte do Windows embutida porque faltavam letras na original
-    fallback: boolean;       // alguma letra saiu numa fonte padrão do PDF
-    substituted?: number;    // caracteres que não existiam em nenhuma fonte e viraram "?"
+    original: string | null; // font embedded in the document itself
+    system: string | null; // Windows font embedded because the original lacked letters
+    fallback: boolean; // some letter came out in a standard PDF font
+    substituted?: number; // characters that existed in no font and became "?"
   };
 }
 
@@ -146,7 +168,7 @@ export interface CompareReport {
   pages: ComparePageDiff[];
 }
 
-// ---------- Tier 1: Redação inteligente, Otimizador, Bates, Rótulos, Comentários, Anexos, Camadas, Links ----------
+// ---------- Tier 1: smart redaction, optimiser, Bates, labels, comments, attachments, layers, links ----------
 
 export type RedactPatternId = "cpf" | "cnpj" | "email" | "phone" | "cep" | "rg" | "card";
 
@@ -179,7 +201,7 @@ export interface SpaceAudit {
 }
 
 export interface OptimizeOptions {
-  level: "nenhuma" | "leve" | "media" | "forte";
+  level: "none" | "light" | "medium" | "strong";
   subsetFonts?: boolean;
   deduplicate?: boolean;
   stripMetadata?: boolean;
@@ -211,7 +233,7 @@ export interface BatesSpec {
 export type PageLabelStyle = "D" | "R" | "r" | "A" | "a" | "none";
 
 export interface PageLabelRule {
-  startPage: number; // índice 0-based
+  startPage: number; // 0-based index
   style: PageLabelStyle;
   prefix?: string;
   startAt?: number;
@@ -245,18 +267,33 @@ export interface LinkInfo {
   rect: Rect;
   uri: string;
   isExternal: boolean;
-  targetPage: number; // >= 0 para link interno, -1 para externo ou sem destino
+  targetPage: number; // >= 0 for an internal link, -1 for external or with no destination
 }
 
 export type BatchAction =
-  | { kind: "compress"; level: "leve" | "media" | "forte"; optimize?: OptimizeOptions }
+  | { kind: "compress"; level: "light" | "medium" | "strong"; optimize?: OptimizeOptions }
   | { kind: "watermark"; text: string; opacity?: number; angle?: number; color?: RGB }
   | { kind: "number"; fmt: string; pos: "bc" | "br" | "bl" | "tc" | "tr" | "tl" }
-  | { kind: "bates"; prefix?: string; suffix?: string; startNumber: number; digits?: number; pos?: "tl" | "tc" | "tr" | "bl" | "bc" | "br"; size?: number; continuous?: boolean }
-  | { kind: "normalize"; target: "A4" | "Carta" }
+  | {
+      kind: "bates";
+      prefix?: string;
+      suffix?: string;
+      startNumber: number;
+      digits?: number;
+      pos?: "tl" | "tc" | "tr" | "bl" | "bc" | "br";
+      size?: number;
+      continuous?: boolean;
+    }
+  | { kind: "normalize"; target: "A4" | "Letter" }
   | { kind: "sanitize" }
   | { kind: "flatten" }
-  | { kind: "redactPatterns"; patterns: RedactPatternId[]; customQuery?: string; isRegex?: boolean; overlayText?: string }
+  | {
+      kind: "redactPatterns";
+      patterns: RedactPatternId[];
+      customQuery?: string;
+      isRegex?: boolean;
+      overlayText?: string;
+    }
   | { kind: "ocr"; langs: string };
 
 export interface BatchResult {
@@ -271,7 +308,7 @@ export interface OcrProgress {
   total: number;
 }
 
-// ---------- Tier 2: Assinatura Digital A1, Criador de Formulários, Pre-OCR ----------
+// ---------- Tier 2: A1 digital signature, form maker, pre-OCR ----------
 
 export interface PfxCertInfo {
   commonName: string;
@@ -288,7 +325,7 @@ export interface DigitalSignOptions {
   reason?: string;
   location?: string;
   contactInfo?: string;
-  /** Retângulo visível da assinatura (omitir = assinatura invisível). */
+  /** Visible rectangle of the signature (left out = invisible signature). */
   visible?: { page: number; rect: Rect };
 }
 
@@ -303,9 +340,9 @@ export interface SignatureVerifyInfo {
   reason: string;
   location: string;
   subFilter: string;
-  /** Integridade criptográfica do ByteRange e assinatura válida pela chave pública do certificado embutido. */
+  /** Cryptographic integrity of the ByteRange and a signature valid by the public key of the embedded certificate. */
   integrityValid: boolean;
-  /** O ByteRange cobre todo o arquivo (nenhum dado acrescentado fora da assinatura). */
+  /** The ByteRange covers the whole file (no data added outside the signature). */
   coversWholeDocument: boolean;
   status: "valid" | "tampered" | "invalid";
   note: string;
@@ -329,4 +366,3 @@ export interface OcrOptions {
   quality?: "fast" | "best";
   cleanup?: boolean;
 }
-

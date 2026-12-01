@@ -1,5 +1,6 @@
-// Criador de formulários interativos (AcroForm) e detector heurístico offline de campos.
+// Maker of interactive forms (AcroForm) and offline heuristic detector of fields.
 import * as mupdf from "mupdf";
+import { translate, type UiLang } from "../shared/i18n.ts";
 import type { CreateFieldSpec, Rect, TextBlock } from "./types.ts";
 
 function ensureAcroForm(doc: mupdf.PDFDocument): { acro: mupdf.PDFObject; fields: mupdf.PDFObject } {
@@ -14,11 +15,17 @@ function ensureAcroForm(doc: mupdf.PDFDocument): { acro: mupdf.PDFObject; fields
     fields = doc.newArray();
     acro.put("Fields", fields);
   }
-  // Garante /DR com Helvetica (/Helv) para que qualquer leitor renderize campos de texto
+  // Makes sure /DR has Helvetica (/Helv), so that any reader renders text fields
   let dr = acro.get("DR");
-  if (!dr.isDictionary()) { dr = doc.newDictionary(); acro.put("DR", dr); }
+  if (!dr.isDictionary()) {
+    dr = doc.newDictionary();
+    acro.put("DR", dr);
+  }
   let fonts = dr.get("Font");
-  if (!fonts.isDictionary()) { fonts = doc.newDictionary(); dr.put("Font", fonts); }
+  if (!fonts.isDictionary()) {
+    fonts = doc.newDictionary();
+    dr.put("Font", fonts);
+  }
   if (fonts.get("Helv").isNull()) {
     const f = doc.newDictionary();
     f.put("Type", doc.newName("Font"));
@@ -45,8 +52,8 @@ function pdfRectFromPageRect(doc: mupdf.PDFDocument, pageIndex: number, rect: Re
   return arr;
 }
 
-/** Cria um novo campo de formulário interativo (AcroForm Widget) diretamente na página. */
-export function addFormField(doc: mupdf.PDFDocument, spec: CreateFieldSpec): number {
+/** Creates a new interactive form field (AcroForm Widget) directly on the page. */
+export function addFormField(doc: mupdf.PDFDocument, spec: CreateFieldSpec, lang: UiLang = "pt"): number {
   const { fields } = ensureAcroForm(doc);
   const pageObj = doc.findPage(spec.page);
 
@@ -54,7 +61,7 @@ export function addFormField(doc: mupdf.PDFDocument, spec: CreateFieldSpec): num
   w.put("Type", doc.newName("Annot"));
   w.put("Subtype", doc.newName("Widget"));
   w.put("P", pageObj);
-  w.put("T", doc.newString(spec.name.trim() || `Campo_${Date.now()}`));
+  w.put("T", doc.newString(spec.name.trim() || `${translate(lang, "engine.field")}_${Date.now()}`));
   w.put("Rect", pdfRectFromPageRect(doc, spec.page, spec.rect));
   w.put("F", 4); // Print
 
@@ -64,8 +71,14 @@ export function addFormField(doc: mupdf.PDFDocument, spec: CreateFieldSpec): num
   w.put("BS", bs);
 
   const mk = doc.newDictionary();
-  const bc = doc.newArray(); bc.push(0.25); bc.push(0.45); bc.push(0.75);
-  const bg = doc.newArray(); bg.push(0.94); bg.push(0.97); bg.push(1.0);
+  const bc = doc.newArray();
+  bc.push(0.25);
+  bc.push(0.45);
+  bc.push(0.75);
+  const bg = doc.newArray();
+  bg.push(0.94);
+  bg.push(0.97);
+  bg.push(1.0);
   mk.put("BC", bc);
   mk.put("BG", bg);
   w.put("MK", mk);
@@ -87,7 +100,8 @@ export function addFormField(doc: mupdf.PDFDocument, spec: CreateFieldSpec): num
       w.put("Ff", 131072); // Combo
       w.put("DA", doc.newString("/Helv 11 Tf 0 g"));
       const opt = doc.newArray();
-      for (const item of spec.options?.length ? spec.options : ["Opção 1", "Opção 2"]) {
+      const option = translate(lang, "engine.option");
+      for (const item of spec.options?.length ? spec.options : [`${option} 1`, `${option} 2`]) {
         opt.push(doc.newString(item));
       }
       w.put("Opt", opt);
@@ -100,13 +114,16 @@ export function addFormField(doc: mupdf.PDFDocument, spec: CreateFieldSpec): num
 
   const ref = doc.addObject(w);
   let annots = pageObj.get("Annots");
-  if (!annots.isArray()) { annots = doc.newArray(); pageObj.put("Annots", annots); }
+  if (!annots.isArray()) {
+    annots = doc.newArray();
+    pageObj.put("Annots", annots);
+  }
   annots.push(ref);
   fields.push(ref);
   return ref.asIndirect();
 }
 
-/** Remove um campo de formulário da página e do /AcroForm/Fields. */
+/** Removes a form field from the page and from /AcroForm/Fields. */
 export function removeFormField(doc: mupdf.PDFDocument, pageIndex: number, id: number): boolean {
   let removed = false;
   const pageObj = doc.findPage(pageIndex);
@@ -144,26 +161,28 @@ function overlapsAny(r: Rect, list: Rect[]): boolean {
   return false;
 }
 
-function slugFieldName(label: string, idx: number): string {
+function slugFieldName(label: string, idx: number, lang: UiLang): string {
   const clean = label
-    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Za-z0-9]+/g, "_")
     .replace(/^_|_$/g, "")
     .slice(0, 28);
-  return clean ? `${clean}_${idx}` : `Campo_${idx}`;
+  return `${clean || translate(lang, "engine.field")}_${idx}`;
 }
 
 /**
- * Detecta automaticamente prováveis campos de formulário numa página estática:
- * - Linhas sublinhadas / pontilhadas (`______`, `......`) → campo de texto
- * - Caixinhas de marcação (`[ ]`, `( )`, `☐`) → caixa de seleção
- * - Rótulos terminados com `:` seguidos de espaço livre na mesma linha → campo de texto
+ * Automatically detects likely form fields on a static page:
+ * - Underlined / dotted lines (`______`, `......`) → text field
+ * - Small check boxes (`[ ]`, `( )`, `☐`) → check box
+ * - Labels that end with `:` followed by free space on the same line → text field
  */
 export function detectCandidateFields(
   pageIndex: number,
   pageBounds: Rect,
   blocks: TextBlock[],
   existingRects: Rect[],
+  lang: UiLang = "pt",
 ): CreateFieldSpec[] {
   const found: CreateFieldSpec[] = [];
   const occupied: Rect[] = [...existingRects];
@@ -172,10 +191,9 @@ export function detectCandidateFields(
   for (const b of blocks) {
     for (const l of b.lines) {
       const text = l.text;
-      // 1. Caixas de seleção: [ ] ou ☐
+      // 1. Check boxes: [ ] or ☐
       const chkRe = /\[\s*\]|\(\s*\)|☐/g;
-      let m: RegExpExecArray | null;
-      while ((m = chkRe.exec(text)) !== null) {
+      for (let m = chkRe.exec(text); m !== null; m = chkRe.exec(text)) {
         const slice = l.chars.slice(m.index, m.index + m[0].length);
         if (!slice.length) continue;
         const x0 = Math.min(...slice.map((c) => Math.min(c.quad[0], c.quad[4])));
@@ -184,14 +202,18 @@ export function detectCandidateFields(
         const r: Rect = [x0, y0, x0 + h, y0 + h];
         if (!overlapsAny(r, occupied)) {
           occupied.push(r);
-          const after = text.slice(m.index + m[0].length).trim().slice(0, 24);
-          found.push({ page: pageIndex, kind: "checkbox", name: slugFieldName(after || "Opcao", seq++), rect: r });
+          const after = text
+            .slice(m.index + m[0].length)
+            .trim()
+            .slice(0, 24);
+          const name = slugFieldName(after || translate(lang, "engine.option"), seq++, lang);
+          found.push({ page: pageIndex, kind: "checkbox", name, rect: r });
         }
       }
 
-      // 2. Linhas sublinhadas ou pontilhadas: _____ ou .....
+      // 2. Underlined or dotted lines: _____ or .....
       const lineRe = /_{4,}|\.{5,}/g;
-      while ((m = lineRe.exec(text)) !== null) {
+      for (let m = lineRe.exec(text); m !== null; m = lineRe.exec(text)) {
         const slice = l.chars.slice(m.index, m.index + m[0].length);
         if (!slice.length) continue;
         const x0 = Math.min(...slice.map((c) => Math.min(c.quad[0], c.quad[4])));
@@ -201,16 +223,19 @@ export function detectCandidateFields(
         const r: Rect = [x0, Math.max(pageBounds[1] + 4, y1 - h), x1, y1];
         if (x1 - x0 >= 30 && !overlapsAny(r, occupied)) {
           occupied.push(r);
-          const before = text.slice(0, m.index).replace(/[:\s]+$/, "").trim();
-          found.push({ page: pageIndex, kind: "text", name: slugFieldName(before || "Campo", seq++), rect: r });
+          const before = text
+            .slice(0, m.index)
+            .replace(/[:\s]+$/, "")
+            .trim();
+          found.push({ page: pageIndex, kind: "text", name: slugFieldName(before, seq++, lang), rect: r });
         }
       }
 
-      // 3. Rótulo terminado com ":" seguido de espaço livre à direita na mesma linha
+      // 3. A label that ends with ":" followed by free space to its right on the same line
       const trimmed = text.trim();
       if (/^[A-Za-zÀ-ÿ0-9\s/().-]{2,36}:$/.test(trimmed)) {
         const fx0 = l.bbox[2] + 6;
-        // Procura se há algum outro texto na mesma linha à direita
+        // Looks for any other text on the same line to the right
         let rightLim = pageBounds[2] - 36;
         for (const ob of blocks) {
           for (const ol of ob.lines) {
@@ -221,11 +246,16 @@ export function detectCandidateFields(
           }
         }
         const w = Math.min(240, rightLim - fx0);
-        const h = Math.max(15, Math.min(22, (l.bbox[3] - l.bbox[1]) + 4));
+        const h = Math.max(15, Math.min(22, l.bbox[3] - l.bbox[1] + 4));
         const r: Rect = [fx0, l.bbox[1] - 2, fx0 + w, l.bbox[1] - 2 + h];
         if (w >= 65 && !overlapsAny(r, occupied)) {
           occupied.push(r);
-          found.push({ page: pageIndex, kind: "text", name: slugFieldName(trimmed.slice(0, -1), seq++), rect: r });
+          found.push({
+            page: pageIndex,
+            kind: "text",
+            name: slugFieldName(trimmed.slice(0, -1), seq++, lang),
+            rect: r,
+          });
         }
       }
     }

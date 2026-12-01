@@ -1,0 +1,15 @@
+{
+  "stage": "code-generation",
+  "unit": "u2-ci-and-style-tools",
+  "version": 1,
+  "writes": [
+    { "path": "package.json" },
+    { "path": "package-lock.json" },
+    { "path": "biome.json" },
+    { "path": ".editorconfig" },
+    { "path": ".github/workflows/ci.yml" },
+    { "path": ".github/workflows/e2e.yml" },
+    { "path": ".github/dependabot.yml" },
+    { "path": "test/tooling.test.ts" }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "stage": "code-generation",
+  "unit": "u10-docs-refresh",
+  "version": 1,
+  "upstream_ids": [
+    "FR1.1",
+    "FR1.2",
+    "FR1.3",
+    "FR1.4",
+    "FR1.9",
+    "NFR1",
+    "NFR2",
+    "NFR3",
+    "NFR4",
+    "NFR5",
+    "NFR6",
+    "NFR7",
+    "NFR8",
+    "NFR9"
+  ],
+  "coverage": [
+    { "id": "FR1.1", "status": "OK", "target": "CONTRIBUTING.md" },
+    { "id": "FR1.2", "status": "OK", "target": "docs/ARCHITECTURE.md" },
+    { "id": "FR1.3", "status": "OK", "target": "docs/RELEASING.md" },
+    { "id": "FR1.4", "status": "OK", "target": "README.md" },
+    { "id": "FR1.9", "status": "OK", "target": "test/docs.test.ts" },
+    { "id": "NFR1", "status": "OK", "target": ".github/workflows/ci.yml" },
+    { "id": "NFR2", "status": "OK", "target": "src/main/index.ts" },
+    { "id": "NFR3", "status": "OK", "target": "test/e2e.mjs" },
+    { "id": "NFR4", "status": "OK", "target": "src/shared/settings-migration.ts" },
+    { "id": "NFR5", "status": "OK", "target": "src/shared/engine-actions.ts" },
+    { "id": "NFR6", "status": "OK", "target": "test/file-size.test.ts" },
+    { "id": "NFR7", "status": "OK", "target": "test/signed-drafts.test.ts" },
+    { "id": "NFR8", "status": "OK", "target": "package.json" },
+    { "id": "NFR9", "status": "OK", "target": "test/docs.test.ts" }
+  ]
+}

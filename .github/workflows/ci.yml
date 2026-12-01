@@ -1,0 +1,59 @@
+# Pull request check: every pull request to main (and every push to main) installs the
+# dependencies, type checks, runs the style and format checks, runs the tests with a coverage
+# report and builds the bundles on Windows with Node 24. A failing step blocks the merge, except
+# the security audit, which is marked continue-on-error below. No secrets are needed.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (Windows, Node 24)
+    runs-on: windows-latest
+    # The whole check should finish in about 20 minutes (NFR1). If the CPU-heavy OCR tests
+    # (chiefly test/ocr-neural.test.ts) push it past that, move them to a second job that runs
+    # in parallel: copy this job, run only those files there with
+    # `node --test --experimental-test-coverage <files>`, and remove them from `test:coverage`.
+    timeout-minutes: 20
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v5
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Style check
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Tests with coverage
+        # They take under a minute. The OCR tests sometimes hang under coverage while the machine is busy (cause
+        # unknown, see "Known gaps" in docs/ARCHITECTURE.md): then this step fails early; run the job again.
+        timeout-minutes: 8
+        run: npm run test:coverage
+
+      - name: Build the bundles
+        run: npm run build
+
+      - name: Security audit (warning only)
+        # Reports known high-severity vulnerabilities in the dependencies but never fails the job.
+        continue-on-error: true
+        run: npm audit --audit-level=high

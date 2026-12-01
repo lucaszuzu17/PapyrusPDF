@@ -1,7 +1,7 @@
-// Testes dos recursos Tier 2 (100% offline):
-// assinatura digital A1 (.pfx) + verificação/detecção de adulteração,
-// criador e detector automático de formulários, desfazer através de salvar,
-// pré-processamento OCR (deskew + contraste) com modelo best, SVG vetorial e Markdown→HTML.
+// Tests of the Tier 2 features (100% offline):
+// A1 digital signature (.pfx) + verification/tampering detection,
+// automatic form maker and detector, undo across saves,
+// OCR preprocessing (deskew + contrast) with the best model, vector SVG and Markdown→HTML.
 // node --test test/tier2.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,9 +13,13 @@ import { generateTestPfx } from "../src/engine/sign.ts";
 import { markdownToHtml } from "../src/main/markdown.ts";
 import { sample } from "./fixtures.ts";
 
-const allText = (e: PdfEngine, p = 0) => e.pageText(p).flatMap((b) => b.lines.map((l) => l.text)).join("\n");
+const allText = (e: PdfEngine, p = 0) =>
+  e
+    .pageText(p)
+    .flatMap((b) => b.lines.map((l) => l.text))
+    .join("\n");
 
-test("assinatura digital A1 (.pfx): assina, verifica integridade e detecta adulteração", () => {
+test("A1 digital signature (.pfx): signs, verifies integrity and detects tampering", () => {
   const pfx = generateTestPfx("Lucas Silva:12345678901", "segredo-a1");
   const e = new PdfEngine();
   e.open(sample(1), "contrato");
@@ -44,7 +48,7 @@ test("assinatura digital A1 (.pfx): assina, verifica integridade e detecta adult
   assert.equal(verified[0].signerName, "Lucas Silva:12345678901");
   assert.equal(verified[0].reason, "Aprovação contratual");
 
-  // Adultera 1 byte fora de /Contents e confirma que a verificação detecta alteração
+  // Tampers with 1 byte outside /Contents and confirms that the verification detects the change
   const tampered = new Uint8Array(signed.bytes);
   tampered[tampered.length - 12] ^= 0x01;
   const checkTampered = e2.verifySignatures(tampered);
@@ -53,7 +57,7 @@ test("assinatura digital A1 (.pfx): assina, verifica integridade e detecta adult
   assert.equal(checkTampered[0].status, "tampered");
 });
 
-test("criador de formulário interativo (texto, checkbox, lista, assinatura) e detecção automática", () => {
+test("interactive form maker (text, checkbox, list, signature) and automatic detection", () => {
   const e = new PdfEngine();
   e.open(sample(1));
   assert.equal(e.fields(0).length, 0);
@@ -63,21 +67,21 @@ test("criador de formulário interativo (texto, checkbox, lista, assinatura) e d
   e.createField({ page: 0, kind: "combobox", name: "Estado", rect: [80, 570, 220, 594], options: ["SP", "RJ", "MG"] });
   assert.equal(e.fields(0).length, 3);
 
-  // Preenche o campo criado e persiste após salvar
+  // Fills in the created field and it persists after saving
   e.setField(0, f1.id, "Maria Souza");
   const e2 = new PdfEngine();
   e2.open(e.save());
   assert.equal(e2.fields(0).length, 3);
   assert.equal(e2.fields(0).find((f) => f.name === "NomeCliente")?.value, "Maria Souza");
 
-  // Remove um campo e desfaz
+  // Removes a field and undoes it
   const toDel = e2.fields(0).find((f) => f.name === "Estado")!;
   e2.deleteField(0, toDel.id);
   assert.equal(e2.fields(0).length, 2);
   e2.undo();
   assert.equal(e2.fields(0).length, 3);
 
-  // Detecção automática em formulário estático com linhas ____, [ ] e rótulo com :
+  // Automatic detection in a static form with ____ lines, [ ] and a label with :
   const buf = new mupdf.Buffer();
   const w = new mupdf.DocumentWriter(buf, "pdf", "");
   const dev = w.beginPage([0, 0, 595, 842]);
@@ -90,18 +94,19 @@ test("criador de formulário interativo (texto, checkbox, lista, assinatura) e d
   put(60, 100, "Nome completo: ________________________");
   put(60, 140, "CPF:");
   put(60, 180, "[ ] Concordo com os termos");
-  w.endPage(); w.close();
+  w.endPage();
+  w.close();
 
   const e3 = new PdfEngine();
   e3.open(new Uint8Array(buf.asUint8Array()));
   const det = e3.autoDetectFields(0);
-  assert.ok(det.created >= 3, `esperava detectar >= 3 campos, detectou ${det.created}`);
+  assert.ok(det.created >= 3, `expected to detect >= 3 fields, detected ${det.created}`);
   const kinds = e3.fields(0).map((x) => x.type);
   assert.ok(kinds.includes("text"));
   assert.ok(kinds.includes("checkbox"));
 });
 
-test("desfazer (Ctrl+Z) e refazer (Ctrl+Y) sobrevivem ao salvamento", () => {
+test("undo (Ctrl+Z) and redo (Ctrl+Y) survive saving", () => {
   const e = new PdfEngine();
   e.open(sample(1));
   const original = allText(e, 0);
@@ -109,31 +114,36 @@ test("desfazer (Ctrl+Z) e refazer (Ctrl+Y) sobrevivem ao salvamento", () => {
   e.addHeaderFooter({ items: [{ pos: "bc", text: "RODAPE-V1" }] });
   e.save();
   assert.equal(e.info().dirty, false);
-  assert.equal(e.info().canUndo, true, "pode desfazer mesmo imediatamente após salvar");
+  assert.equal(e.info().canUndo, true, "can undo even right after saving");
   assert.match(allText(e, 0), /RODAPE-V1/);
 
   e.undo();
-  assert.doesNotMatch(allText(e, 0), /RODAPE-V1/, "Ctrl+Z voltou para antes do salvamento");
+  assert.doesNotMatch(allText(e, 0), /RODAPE-V1/, "Ctrl+Z went back to before the save");
   assert.equal(allText(e, 0), original);
   assert.equal(e.info().canRedo, true);
 
   e.redo();
-  assert.match(allText(e, 0), /RODAPE-V1/, "Ctrl+Y refez para a versão salva");
+  assert.match(allText(e, 0), /RODAPE-V1/, "Ctrl+Y redid to the saved version");
 });
 
-test("pré-processamento OCR (endireitamento + contraste) e modelo best em página torta e escura", async () => {
-  // Cria uma página escaneada torta (+3.2°) com fundo cinza escuro e baixo contraste
+test("OCR preprocessing (straightening + contrast) and the best model on a crooked, dark page", async () => {
+  // Makes a crooked scanned page (+3.2°) with a dark grey background and low contrast
   const srcDoc = new mupdf.PDFDocument();
   const f = srcDoc.newDictionary();
-  f.put("Type", srcDoc.newName("Font")); f.put("Subtype", srcDoc.newName("Type1"));
-  f.put("BaseFont", srcDoc.newName("Helvetica-Bold")); f.put("Encoding", srcDoc.newName("WinAnsiEncoding"));
+  f.put("Type", srcDoc.newName("Font"));
+  f.put("Subtype", srcDoc.newName("Type1"));
+  f.put("BaseFont", srcDoc.newName("Helvetica-Bold"));
+  f.put("Encoding", srcDoc.newName("WinAnsiEncoding"));
   const res = srcDoc.newDictionary();
-  const fd = srcDoc.newDictionary(); fd.put("F1", srcDoc.addObject(f)); res.put("Font", fd);
+  const fd = srcDoc.newDictionary();
+  fd.put("F1", srcDoc.addObject(f));
+  res.put("Font", fd);
   const rad = (3.2 * Math.PI) / 180;
-  const c = Math.cos(rad).toFixed(5), s = Math.sin(rad).toFixed(5);
+  const c = Math.cos(rad).toFixed(5),
+    s = Math.sin(rad).toFixed(5);
   const ops = [
-    "0.76 0.75 0.72 rg 0 0 595 842 re f", // fundo cinza escuro simulando foto sem luz
-    "0.32 0.32 0.32 rg", // texto lavado / baixo contraste
+    "0.76 0.75 0.72 rg 0 0 595 842 re f", // dark grey background simulating a photo without light
+    "0.32 0.32 0.32 rg", // washed-out text / low contrast
     `q ${c} ${s} ${(-Number(s)).toFixed(5)} ${c} 50 40 cm`,
     "BT /F1 16 Tf 1 0 0 1 60 660 Tm (RELATORIO FINANCEIRO DE SETEMBRO) Tj ET",
     "BT /F1 13 Tf 1 0 0 1 60 620 Tm (Total faturado na filial de Curitiba: R$ 48.500,00) Tj ET",
@@ -145,17 +155,19 @@ test("pré-processamento OCR (endireitamento + contraste) e modelo best em pági
   const p = srcDoc.loadPage(0);
   const pix = p.toPixmap(mupdf.Matrix.scale(200 / 72, 200 / 72), mupdf.ColorSpace.DeviceRGB, false, true);
   const jpg = new Uint8Array(pix.asJPEG(85));
-  pix.destroy(); p.destroy(); srcDoc.destroy();
+  pix.destroy();
+  p.destroy();
+  srcDoc.destroy();
 
   const e = new PdfEngine();
   e.imagesToPdf([jpg], { page: "A4" }, "scan_torto");
   assert.equal(e.needsOcr(0), true);
 
-  const rec = await createRecognizer(join(tmpdir(), "papiro-tier2-ocr-cache"), "por", "best");
+  const rec = await createRecognizer(join(tmpdir(), "papyrus-tier2-ocr-cache"), "por", "best");
   try {
     const r = await e.ocrPage(0, rec.recognize, 300, true);
-    assert.equal(r.enhanced, true, "normalizou o contraste da foto escura");
-    assert.ok(Math.abs(r.deskewDeg) >= 2.0, `detectou inclinação (~3.2°), veio ${r.deskewDeg}°`);
+    assert.equal(r.enhanced, true, "normalised the contrast of the dark photo");
+    assert.ok(Math.abs(r.deskewDeg) >= 2.0, `detected a skew (~3.2°), got ${r.deskewDeg}°`);
     const txt = allText(e, 0);
     assert.match(txt, /RELATORIO|FINANCEIRO/i);
     assert.match(txt, /Curitiba/i);
@@ -165,17 +177,20 @@ test("pré-processamento OCR (endireitamento + contraste) e modelo best em pági
   }
 });
 
-test("impressão vetorial SVG (com rotação de paisagem) e conversão Markdown → HTML offline", () => {
+test("vector SVG printing (with landscape rotation) and offline Markdown → HTML conversion", () => {
   const e = new PdfEngine();
   e.open(sample(1));
-  // Insere página paisagem (842×595)
+  // Inserts a landscape page (842×595)
   e.insertBlankPage(1, [842, 595]);
   const svg0 = e.printSvg(0);
   const svg1 = e.printSvg(1);
-  assert.ok(svg0 && svg0.includes("<svg"));
-  assert.ok(svg1 && svg1.includes("<svg") && /width="595/.test(svg1), "página paisagem girada para retrato no SVG");
+  assert.ok(svg0?.includes("<svg"));
+  assert.ok(svg1?.includes("<svg") && /width="595/.test(svg1), "landscape page turned to portrait in the SVG");
 
-  const html = markdownToHtml("# Título Principal\n\nTexto **negrito** e `código`.\n\n| Item | Valor |\n|---|---|\n| A | 10 |\n\n- Ponto 1\n- Ponto 2", "Nota");
+  const html = markdownToHtml(
+    "# Título Principal\n\nTexto **negrito** e `código`.\n\n| Item | Valor |\n|---|---|\n| A | 10 |\n\n- Ponto 1\n- Ponto 2",
+    "Nota",
+  );
   assert.match(html, /<h1>Título Principal<\/h1>/);
   assert.match(html, /<strong>negrito<\/strong>/);
   assert.match(html, /<code>código<\/code>/);

@@ -1,0 +1,73 @@
+// Biome settings: the formatter and the style check (npm run format, npm run lint).
+// This file is JSON with comments, so every rule that is switched off can state its reason here.
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!!out",
+      "!!out-test",
+      "!!dist",
+      "!!dist-test",
+      "!!models",
+      "!!aidlc",
+      "!!.claude",
+      "!!test/out",
+      "!!test/e2e-out",
+      "!!test/tmp",
+      "!!test/fixtures",
+      "!package-lock.json"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf",
+    "lineWidth": 120
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double",
+      "jsxQuoteStyle": "double",
+      "semicolons": "always",
+      "trailingCommas": "all",
+      "arrowParentheses": "always"
+    }
+  },
+  // Markdown stays exactly as written: README.md, CHANGELOG.md and the contributor documents are
+  // hand-written prose, and the formatter would rewrap and re-mark them.
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      // Only these three style-only rules are off. Every correctness, suspicious, security and
+      // accessibility rule stays on.
+      "style": {
+        // Off: the code uses `!` where an earlier check (a Map lookup after `has`, a DOM node the page
+        // always renders, a ref set on mount) already guarantees the value. Rewriting 138 of them by
+        // hand would add branches that change control flow, with real behaviour risk for no defect.
+        "noNonNullAssertion": "off",
+        // Off (CSS): src/renderer/src/styles/ orders its rules by area, not by selector specificity. Reordering
+        // 78 rules to satisfy this would change which rule wins in the cascade, and so how the app looks.
+        "noDescendingSpecificity": "off"
+      },
+      "complexity": {
+        // Off: the 81 keys it flags are hexadecimal code points in the font and code-page tables
+        // (for example `0x80: 0x20ac`). Its fix writes them as decimals, which hides the code points
+        // the tables are read by; the keys already mean exactly what they say.
+        "useSimpleNumberKeys": "off"
+      }
+    }
+  }
+}

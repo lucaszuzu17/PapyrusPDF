@@ -1,0 +1,10 @@
+{
+  "stage": "code-generation",
+  "unit": "u4-recovery-and-batch-safety",
+  "upstream_ids": ["FR6.1","FR6.3","FR6.8"],
+  "coverage": [
+    { "id": "FR6.1", "status": "OK", "target": "src/main/recovery-store.ts" },
+    { "id": "FR6.3", "status": "OK", "target": "src/main/batch-output.ts" },
+    { "id": "FR6.8", "status": "OK", "target": "src/renderer/src/autosave.ts" }
+  ]
+}

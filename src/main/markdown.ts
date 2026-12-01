@@ -1,9 +1,8 @@
-// Conversor leve e 100% offline de Markdown para HTML estilizado pronto para impressão em PDF.
-const esc = (s: string) => s
-  .replaceAll("&", "&amp;")
-  .replaceAll("<", "&lt;")
-  .replaceAll(">", "&gt;")
-  .replaceAll('"', "&quot;");
+// Light, 100% offline converter from Markdown to styled HTML ready to print to PDF.
+import { localeTag, translate, type UiLang } from "../shared/i18n.ts";
+
+const esc = (s: string) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
 function inlineMd(s: string): string {
   return esc(s)
@@ -16,7 +15,9 @@ function inlineMd(s: string): string {
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
 }
 
-export function markdownToHtml(md: string, title = "Documento"): string {
+/** A whole HTML page for `md`. The page's language and its default title follow `lang`. */
+export function markdownToHtml(md: string, title?: string, lang: UiLang = "pt"): string {
+  const pageTitle = title ?? translate(lang, "engine.document");
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   let inCode = false;
@@ -24,39 +25,79 @@ export function markdownToHtml(md: string, title = "Documento"): string {
   let inList: "ul" | "ol" | null = null;
   let inTable = false;
 
-  const closeList = () => { if (inList) { out.push(`</${inList}>`); inList = null; } };
-  const closeTable = () => { if (inTable) { out.push("</tbody></table>"); inTable = false; } };
+  const closeList = () => {
+    if (inList) {
+      out.push(`</${inList}>`);
+      inList = null;
+    }
+  };
+  const closeTable = () => {
+    if (inTable) {
+      out.push("</tbody></table>");
+      inTable = false;
+    }
+  };
 
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
     if (ln.trimStart().startsWith("```")) {
-      closeList(); closeTable();
+      closeList();
+      closeTable();
       if (inCode) {
         out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`);
-        codeBuf = []; inCode = false;
-      } else { inCode = true; }
+        codeBuf = [];
+        inCode = false;
+      } else {
+        inCode = true;
+      }
       continue;
     }
-    if (inCode) { codeBuf.push(ln); continue; }
+    if (inCode) {
+      codeBuf.push(ln);
+      continue;
+    }
 
-    if (!ln.trim()) { closeList(); closeTable(); continue; }
+    if (!ln.trim()) {
+      closeList();
+      closeTable();
+      continue;
+    }
 
     const h = /^(#{1,6})\s+(.*)$/.exec(ln);
-    if (h) { closeList(); closeTable(); out.push(`<h${h[1].length}>${inlineMd(h[2])}</h${h[1].length}>`); continue; }
+    if (h) {
+      closeList();
+      closeTable();
+      out.push(`<h${h[1].length}>${inlineMd(h[2])}</h${h[1].length}>`);
+      continue;
+    }
 
-    if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(ln.trim())) { closeList(); closeTable(); out.push("<hr>"); continue; }
+    if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(ln.trim())) {
+      closeList();
+      closeTable();
+      out.push("<hr>");
+      continue;
+    }
 
     const bq = /^>\s?(.*)$/.exec(ln);
-    if (bq) { closeList(); closeTable(); out.push(`<blockquote>${inlineMd(bq[1])}</blockquote>`); continue; }
+    if (bq) {
+      closeList();
+      closeTable();
+      out.push(`<blockquote>${inlineMd(bq[1])}</blockquote>`);
+      continue;
+    }
 
-    // Tabela Markdown simples (| a | b |)
+    // Simple Markdown table (| a | b |)
     if (ln.trim().startsWith("|") && ln.trim().endsWith("|")) {
-      const cells = ln.trim().slice(1, -1).split("|").map((c) => c.trim());
+      const cells = ln
+        .trim()
+        .slice(1, -1)
+        .split("|")
+        .map((c) => c.trim());
       if (!inTable && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
         closeList();
         inTable = true;
         out.push(`<table><thead><tr>${cells.map((c) => `<th>${inlineMd(c)}</th>`).join("")}</tr></thead><tbody>`);
-        i++; // pula separador
+        i++; // skip the separator
         continue;
       }
       if (inTable) {
@@ -69,13 +110,21 @@ export function markdownToHtml(md: string, title = "Documento"): string {
 
     const ul = /^\s*[-*+]\s+(.*)$/.exec(ln);
     if (ul) {
-      if (inList !== "ul") { closeList(); out.push("<ul>"); inList = "ul"; }
+      if (inList !== "ul") {
+        closeList();
+        out.push("<ul>");
+        inList = "ul";
+      }
       out.push(`<li>${inlineMd(ul[1])}</li>`);
       continue;
     }
     const ol = /^\s*\d+[.)]\s+(.*)$/.exec(ln);
     if (ol) {
-      if (inList !== "ol") { closeList(); out.push("<ol>"); inList = "ol"; }
+      if (inList !== "ol") {
+        closeList();
+        out.push("<ol>");
+        inList = "ol";
+      }
       out.push(`<li>${inlineMd(ol[1])}</li>`);
       continue;
     }
@@ -83,10 +132,11 @@ export function markdownToHtml(md: string, title = "Documento"): string {
     closeList();
     out.push(`<p>${inlineMd(ln)}</p>`);
   }
-  closeList(); closeTable();
+  closeList();
+  closeTable();
   if (inCode) out.push(`<pre><code>${esc(codeBuf.join("\n"))}</code></pre>`);
 
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+  return `<!doctype html><html lang="${localeTag(lang)}"><head><meta charset="utf-8"><title>${esc(pageTitle)}</title><style>
     @page { margin: 18mm; }
     body { font: 11pt/1.55 "Segoe UI", system-ui, sans-serif; color: #1f2328; margin: 0; }
     h1, h2, h3, h4 { color: #111; margin: 1.1em 0 0.4em; line-height: 1.25; break-after: avoid; }

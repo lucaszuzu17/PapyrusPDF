@@ -1,0 +1,70 @@
+PapyrusPDF
+Copyright (C) 2026 lucaszuzu17
+
+PapyrusPDF is free software, licensed under the GNU Affero General Public
+License version 3.0 or later (AGPL-3.0-or-later). See the LICENSE file.
+
+This product includes the third-party components listed below. Each one
+remains under its own licence. The packaged app ships the full node_modules
+folder of its runtime libraries (asar is off), so each library's own licence
+file is included in the installed app.
+
+
+BUNDLED OCR MODELS (models/ocr)
+-------------------------------
+
+The files in models/ocr are PaddleOCR models from the PaddlePaddle project
+(https://github.com/PaddlePaddle/PaddleOCR), in ONNX format, redistributed
+under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0).
+
+  models/ocr/det.onnx        PP-OCRv4 mobile text detector (DBNet++)
+  models/ocr/rec_latin.onnx  PP-OCRv5 Latin text recogniser (SVTR)
+  models/ocr/doc_ori.onnx    PP-LCNet document orientation classifier
+  models/ocr/dict_latin.txt  Latin character dictionary for the recogniser
+
+
+RUNTIME LIBRARIES
+-----------------
+
+Versions are those recorded in package-lock.json.
+
+  mupdf 1.28.6 (Artifex Software)
+    PDF parsing, rendering and editing.
+    Licence: AGPL-3.0-or-later. This licence sets the licence of
+    PapyrusPDF as a whole.
+
+  onnxruntime-node 1.31.1 and onnxruntime-common 1.31.1 (Microsoft)
+    CPU inference of the OCR models.
+    Licence: MIT.
+
+  tesseract.js 7.0.0 and tesseract.js-core 7.0.0
+    Fallback OCR engine.
+    Licence: Apache-2.0.
+
+  @tesseract.js-data/por, @tesseract.js-data/eng, @tesseract.js-data/spa 1.0.0
+    Tesseract language data for Portuguese, English and Spanish.
+    Licence: MIT (as recorded in package-lock.json).
+
+  node-forge 1.4.4 (Digital Bazaar)
+    PKCS#12, X.509 and PKCS#7 for digital signatures.
+    Licence: BSD-3-Clause OR GPL-2.0, used here under BSD-3-Clause.
+
+  Electron 45.3.2
+    Desktop runtime.
+    Licence: MIT. Electron includes Chromium and other components under
+    their own licences, listed in the licence files that ship with
+    Electron.
+
+  React 19.3.1 and React DOM 19.3.1 (with scheduler 0.28.0) (Meta Platforms)
+    User interface, bundled into the renderer.
+    Licence: MIT.
+
+
+LICENCE TEXTS
+-------------
+
+  AGPL-3.0-or-later  https://www.gnu.org/licenses/agpl-3.0.html
+  Apache-2.0         https://www.apache.org/licenses/LICENSE-2.0
+  MIT                https://opensource.org/license/mit
+  BSD-3-Clause       https://opensource.org/license/bsd-3-clause

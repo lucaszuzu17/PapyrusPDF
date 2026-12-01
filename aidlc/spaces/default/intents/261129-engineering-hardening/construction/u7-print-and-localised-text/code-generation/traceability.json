@@ -1,0 +1,9 @@
+{
+  "stage": "code-generation",
+  "unit": "u7-print-and-localised-text",
+  "upstream_ids": ["FR6.7", "FR6.10"],
+  "coverage": [
+    { "id": "FR6.7", "status": "OK", "target": "src/main/print-layout.ts" },
+    { "id": "FR6.10", "status": "OK", "target": "src/engine/core.ts" }
+  ]
+}

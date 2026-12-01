@@ -1,0 +1,9 @@
+{
+  "stage": "code-generation",
+  "unit": "u3-formatting-pass",
+  "upstream_ids": ["FR3.4","FR3.5"],
+  "coverage": [
+    { "id": "FR3.4", "status": "OK", "target": ".github/workflows/ci.yml" },
+    { "id": "FR3.5", "status": "OK", "target": "biome.jsonc" }
+  ]
+}

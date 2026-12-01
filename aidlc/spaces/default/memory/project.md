@@ -58,11 +58,17 @@
 <!-- Format: - NEVER [behavior] (affirmed [date]) -->
 <!-- Example: - NEVER throw exceptions across service layer boundaries (affirmed 2026-05-17) -->
 
+- NEVER add network connections or telemetry: the app stays 100% offline. (affirmed 2026-11-29)
+
+- NEVER rename a saved setting, file or user-typed placeholder without keeping the old name working, so no user loses data. (affirmed 2026-11-29)
+
 ## Mandated
 
 <!-- Populated by practices-discovery affirmation gate. -->
 <!-- Format: - ALWAYS [behavior] (affirmed [date]) -->
 <!-- Example: - ALWAYS use Result<T,E> for fallible operations in service layer (affirmed 2026-05-17) -->
+
+- ALWAYS keep existing tests passing and add tests for new behaviour. (affirmed 2026-11-29)
 
 ## Corrections
 
