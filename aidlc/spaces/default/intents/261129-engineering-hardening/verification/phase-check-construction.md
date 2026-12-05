@@ -16,9 +16,9 @@
 
 ## Warnings
 
-- The GitHub workflows have never run: nothing was committed or pushed. NFR1 (check duration) is measured on the first pull request.
+- The pull request check ran on GitHub on 2026-12-01 and 2026-12-05 and passed, in 1 min 46 s and 1 min 20 s (NFR1 met: about 20 minutes allowed). The click-through workflow, started by hand, has not run on GitHub yet.
 - The repairs of signed saves and of large signed files were reviewed independently (review 2 of U10): the two Major problems it found next to them were repaired, and that last repair had no review of its own.
-- The upgrade was tried with the names and values 1.0.2 writes, not with a real 1.0.2 profile; no real printer and no Windows 10 were used.
+- The upgrade was tried with one real 1.0.2 profile on 2026-12-05 (theme and recent files came through, a PDF opened and the print dialog showed its preview); no real printer and no Windows 10 were used.
 - Two instabilities have no known cause: the coverage run that sometimes hangs, and the paragraph editor that three times did not open in click-through runs.
 
 ## Contradictions
