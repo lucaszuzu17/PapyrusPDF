@@ -1,0 +1,25 @@
+{
+  "stage": "code-generation",
+  "unit": "u1-contributor-docs",
+  "version": 1,
+  "writes": [
+    { "path": "CONTRIBUTING.md" },
+    { "path": "CONTRIBUTING.pt-BR.md" },
+    { "path": "docs/ARCHITECTURE.md" },
+    { "path": "docs/ARCHITECTURE.pt-BR.md" },
+    { "path": "docs/RELEASING.md" },
+    { "path": "docs/RELEASING.pt-BR.md" },
+    { "path": "SECURITY.md" },
+    { "path": "SECURITY.pt-BR.md" },
+    { "path": "CODE_OF_CONDUCT.md" },
+    { "path": "CODE_OF_CONDUCT.pt-BR.md" },
+    { "path": ".github/ISSUE_TEMPLATE/bug_report.md" },
+    { "path": ".github/ISSUE_TEMPLATE/feature_idea.md" },
+    { "path": ".github/ISSUE_TEMPLATE/config.yml" },
+    { "path": ".github/pull_request_template.md" },
+    { "path": "NOTICE" },
+    { "path": "README.md" },
+    { "path": "package.json" },
+    { "path": "test/docs.test.ts" }
+  ]
+}

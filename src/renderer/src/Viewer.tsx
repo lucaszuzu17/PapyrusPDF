@@ -1,8 +1,8 @@
-// Leitor em rolagem contínua, com renderização só das páginas visíveis + Tela Inicial estilo Foxit.
+// Reader with continuous scrolling that renders only the visible pages + Foxit-style Home screen.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { localeTag } from "../../shared/i18n.ts";
 import { PapyrusLogo, PdfFileBadge } from "./BrandMark.tsx";
-import * as feat from "./features.ts";
+import { batchProcess } from "./features/batch.ts";
 import { Icon } from "./icons.tsx";
 import { PageView } from "./PageView.tsx";
 import { useApp } from "./state.tsx";
@@ -15,63 +15,78 @@ export function Viewer() {
   const prevZoom = useRef(zoom);
   const pan = useRef<{ x: number; y: number; l: number; t: number } | null>(null);
 
-  // largura disponível (para "ajustar largura")
+  // available width (for "fit width")
   useEffect(() => {
     const el = box.current!;
-    const ro = new ResizeObserver(() => { app.viewportWidth.current = el.clientWidth; });
+    const ro = new ResizeObserver(() => {
+      app.viewportWidth.current = el.clientWidth;
+    });
     ro.observe(el);
     app.viewportWidth.current = el.clientWidth;
     return () => ro.disconnect();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [app.viewportWidth]); // a ref created once by the provider, so this still runs once
 
-  // quais páginas estão perto da área visível
+  // which pages are near the visible area
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the page elements are re-created when the page count, revision, generation, zoom or layout change, so those are the deliberate triggers for observing them again; the doc object itself can change without that.
   useEffect(() => {
     const el = box.current;
     if (!el || !doc) return;
-    const io = new IntersectionObserver((entries) => {
-      setVisible((old) => {
-        const s = new Set(old);
-        for (const e of entries) {
-          const i = Number((e.target as HTMLElement).dataset.page);
-          if (e.isIntersecting) s.add(i); else s.delete(i);
-        }
-        return s;
-      });
-    }, { root: el, rootMargin: "800px 0px" });
-    el.querySelectorAll(".page").forEach((p) => io.observe(p));
+    const io = new IntersectionObserver(
+      (entries) => {
+        setVisible((old) => {
+          const s = new Set(old);
+          for (const e of entries) {
+            const i = Number((e.target as HTMLElement).dataset.page);
+            if (e.isIntersecting) s.add(i);
+            else s.delete(i);
+          }
+          return s;
+        });
+      },
+      { root: el, rootMargin: "800px 0px" },
+    );
+    el.querySelectorAll(".page").forEach((p) => {
+      io.observe(p);
+    });
     return () => io.disconnect();
-  }, [doc?.info.pageCount, doc?.rev, doc?.gen, zoom, layout]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [doc?.info.pageCount, doc?.rev, doc?.gen, zoom, layout]);
 
-  // página atual = a que ocupa o topo da área visível (em duas páginas, a da esquerda)
+  // current page = the one that takes the top of the visible area (in two-page view, the left one)
   const onScroll = () => {
     const el = box.current!;
     const mid = el.scrollTop + el.clientHeight * 0.3;
-    let cur = 0, top = -1;
+    let cur = 0,
+      top = -1;
     el.querySelectorAll<HTMLElement>(".page").forEach((p) => {
-      if (p.offsetTop <= mid && p.offsetTop > top) { cur = Number(p.dataset.page); top = p.offsetTop; }
+      if (p.offsetTop <= mid && p.offsetTop > top) {
+        cur = Number(p.dataset.page);
+        top = p.offsetTop;
+      }
     });
     if (cur !== app.page) app.setPage(cur);
   };
 
-  // ir para página (ao voltar do organizador, o leitor reaparece na página atual, não no último "ir para")
+  // go to page (back from the organiser, the reader appears at the current page, not at the last "go to")
   const shown = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: this scrolls only when a "go to page" is signalled; listing `app.page` would also scroll on every page change made by scrolling, fighting the user.
   useEffect(() => {
     const target = shown.current ? gotoSignal.page : app.page;
     shown.current = true;
     const el = box.current?.querySelector<HTMLElement>(`.page[data-page="${target}"]`);
     if (el && box.current) box.current.scrollTop = el.offsetTop - 16;
-  }, [gotoSignal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [gotoSignal]);
 
-  // ao trocar entre uma e duas páginas, continua na mesma página
+  // when switching between one and two pages, stays on the same page
   const prevLayout = useRef(layout);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: this keeps the current page in view only when the layout changes; listing `app.page` would re-run it on every page change made by scrolling.
   useLayoutEffect(() => {
     if (prevLayout.current === layout) return;
     prevLayout.current = layout;
     const el = box.current?.querySelector<HTMLElement>(`.page[data-page="${app.page}"]`);
     if (el && box.current) box.current.scrollTop = el.offsetTop - 16;
-  }, [layout]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [layout]);
 
-  // manter a posição relativa ao mudar o zoom
+  // keep the relative position when the zoom changes
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || prevZoom.current === zoom) return;
@@ -81,7 +96,7 @@ export function Viewer() {
     prevZoom.current = zoom;
   }, [zoom]);
 
-  // Ctrl + roda do mouse = zoom
+  // Ctrl + mouse wheel = zoom
   useEffect(() => {
     const el = box.current!;
     const h = (e: WheelEvent) => {
@@ -93,7 +108,12 @@ export function Viewer() {
     return () => el.removeEventListener("wheel", h);
   }, [app]);
 
-  if (!doc) return <div className="viewer" ref={box}><Welcome /></div>;
+  if (!doc)
+    return (
+      <div className="viewer" ref={box}>
+        <Welcome />
+      </div>
+    );
 
   return (
     <div
@@ -110,27 +130,38 @@ export function Viewer() {
         box.current!.scrollLeft = pan.current.l - (e.clientX - pan.current.x);
         box.current!.scrollTop = pan.current.t - (e.clientY - pan.current.y);
       }}
-      onPointerUp={() => { pan.current = null; }}
+      onPointerUp={() => {
+        pan.current = null;
+      }}
     >
       {layout === "double" ? (
         <div className="pages double">
-          {doc.info.pages.filter((_, i) => i % 2 === 0).map((_, k) => (
-            <div className="spread" key={`${doc.gen}-s${k}`}>
-              {[2 * k, 2 * k + 1].filter((i) => i < doc.info.pageCount).map((i) =>
-                <PageView key={`${doc.gen}-${i}`} index={i} info={doc.info.pages[i]} visible={visible.has(i)} />)}
-            </div>
-          ))}
+          {doc.info.pages
+            .filter((_, i) => i % 2 === 0)
+            .map((_, k) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: spread k always holds pages 2k and 2k+1; the generation prefix remounts every spread when the document is regenerated.
+              <div className="spread" key={`${doc.gen}-s${k}`}>
+                {[2 * k, 2 * k + 1]
+                  .filter((i) => i < doc.info.pageCount)
+                  .map((i) => (
+                    <PageView key={`${doc.gen}-${i}`} index={i} info={doc.info.pages[i]} visible={visible.has(i)} />
+                  ))}
+              </div>
+            ))}
         </div>
       ) : (
         <div className="pages">
-          {doc.info.pages.map((p, i) => <PageView key={`${doc.gen}-${i}`} index={i} info={p} visible={visible.has(i)} />)}
+          {doc.info.pages.map((p, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the view at position i is page i; the generation prefix remounts every page when the document is regenerated.
+            <PageView key={`${doc.gen}-${i}`} index={i} info={p} visible={visible.has(i)} />
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-type RecentItem = Awaited<ReturnType<typeof window.papiro.recentList>>[number];
+type RecentItem = Awaited<ReturnType<typeof window.papyrus.recentList>>[number];
 
 export function Welcome() {
   const app = useApp();
@@ -138,7 +169,12 @@ export function Welcome() {
   const [filter, setFilter] = useState("");
   const [mode, setMode] = useState<"list" | "grid">("list");
 
-  useEffect(() => { window.papiro.recentList().then(setRecent).catch(() => {}); }, []);
+  useEffect(() => {
+    window.papyrus
+      .recentList()
+      .then(setRecent)
+      .catch(() => {});
+  }, []);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -157,7 +193,7 @@ export function Welcome() {
 
   return (
     <div className="home-screen">
-      {/* Rail lateral estilo Foxit */}
+      {/* Foxit-style side rail */}
       <aside className="home-rail">
         <div className="home-brand-card">
           <PapyrusLogo size={34} />
@@ -179,7 +215,7 @@ export function Welcome() {
         <p className="home-rail-hint">{app.t("welcome.hint")}</p>
       </aside>
 
-      {/* Área principal estilo Foxit: Assistente de Ferramentas + Recentes */}
+      {/* Foxit-style main area: Tool Assistant + Recent files */}
       <div className="home-main">
         <section className="home-tools">
           <header className="home-sec-head">
@@ -188,8 +224,19 @@ export function Welcome() {
           </header>
 
           <div className="home-tools-row">
-            <div className="tool-card" onClick={editPdfNow} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") editPdfNow(); }}>
-              <span className="tc-icon red"><Icon name="editText" size={22} /></span>
+            {/* biome-ignore lint/a11y/useSemanticElements: the card already has role, tabIndex and Enter handling; a <button> cannot hold its block layout without new styles. */}
+            <div
+              className="tool-card"
+              onClick={editPdfNow}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") editPdfNow();
+              }}
+            >
+              <span className="tc-icon red">
+                <Icon name="editText" size={22} />
+              </span>
               <div className="tc-body">
                 <b>{app.t("home.toolEdit")}</b>
                 <p>{app.t("home.toolEditDesc")}</p>
@@ -197,8 +244,19 @@ export function Welcome() {
               </div>
             </div>
 
-            <div className="tool-card" onClick={() => app.mergeFiles()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") app.mergeFiles(); }}>
-              <span className="tc-icon gold"><Icon name="merge" size={22} /></span>
+            {/* biome-ignore lint/a11y/useSemanticElements: the card already has role, tabIndex and Enter handling; a <button> cannot hold its block layout without new styles. */}
+            <div
+              className="tool-card"
+              onClick={() => app.mergeFiles()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") app.mergeFiles();
+              }}
+            >
+              <span className="tc-icon gold">
+                <Icon name="merge" size={22} />
+              </span>
               <div className="tc-body">
                 <b>{app.t("home.toolMerge")}</b>
                 <p>{app.t("home.toolMergeDesc")}</p>
@@ -206,8 +264,19 @@ export function Welcome() {
               </div>
             </div>
 
-            <div className="tool-card" onClick={() => app.newFromImages()} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") app.newFromImages(); }}>
-              <span className="tc-icon ink"><Icon name="image" size={22} /></span>
+            {/* biome-ignore lint/a11y/useSemanticElements: the card already has role, tabIndex and Enter handling; a <button> cannot hold its block layout without new styles. */}
+            <div
+              className="tool-card"
+              onClick={() => app.newFromImages()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") app.newFromImages();
+              }}
+            >
+              <span className="tc-icon ink">
+                <Icon name="image" size={22} />
+              </span>
               <div className="tc-body">
                 <b>{app.t("home.toolImages")}</b>
                 <p>{app.t("home.toolImagesDesc")}</p>
@@ -215,8 +284,19 @@ export function Welcome() {
               </div>
             </div>
 
-            <div className="tool-card" onClick={() => feat.batchProcess(app)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter") feat.batchProcess(app); }}>
-              <span className="tc-icon cream"><Icon name="batch" size={22} /></span>
+            {/* biome-ignore lint/a11y/useSemanticElements: the card already has role, tabIndex and Enter handling; a <button> cannot hold its block layout without new styles. */}
+            <div
+              className="tool-card"
+              onClick={() => batchProcess(app)}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") batchProcess(app);
+              }}
+            >
+              <span className="tc-icon cream">
+                <Icon name="batch" size={22} />
+              </span>
               <div className="tc-body">
                 <b>{app.t("home.toolBatch")}</b>
                 <p>{app.t("home.toolBatchDesc")}</p>
@@ -226,7 +306,7 @@ export function Welcome() {
 
             <div className="default-card">
               <b>{app.t("home.defaultTitle")}</b>
-              <button type="button" className="default-btn" onClick={() => window.papiro.openDefaultApps()}>
+              <button type="button" className="default-btn" onClick={() => window.papyrus.openDefaultApps()}>
                 {app.t("home.defaultBtn")}
               </button>
             </div>
@@ -244,14 +324,28 @@ export function Welcome() {
                 placeholder={app.t("home.recentSearch")}
                 onChange={(e) => setFilter(e.target.value)}
               />
-              <button type="button" className={mode === "list" ? "on" : ""} title={app.t("home.viewList")} onClick={() => setMode("list")}>
+              <button
+                type="button"
+                className={mode === "list" ? "on" : ""}
+                title={app.t("home.viewList")}
+                onClick={() => setMode("list")}
+              >
                 <Icon name="list" size={16} />
               </button>
-              <button type="button" className={mode === "grid" ? "on" : ""} title={app.t("home.viewGrid")} onClick={() => setMode("grid")}>
+              <button
+                type="button"
+                className={mode === "grid" ? "on" : ""}
+                title={app.t("home.viewGrid")}
+                onClick={() => setMode("grid")}
+              >
                 <Icon name="grid" size={16} />
               </button>
               {recent.length > 0 && (
-                <button type="button" title={app.t("welcome.clearList")} onClick={() => window.papiro.recentClear().then(setRecent)}>
+                <button
+                  type="button"
+                  title={app.t("welcome.clearList")}
+                  onClick={() => window.papyrus.recentClear().then(setRecent)}
+                >
                   <Icon name="trash" size={16} />
                 </button>
               )}
@@ -262,7 +356,9 @@ export function Welcome() {
             <div className="home-rec-empty">
               <PdfFileBadge size={42} />
               <p>{app.t("file.noRecent")}</p>
-              <button type="button" className="primary" onClick={() => app.openFile()}>{app.t("welcome.openBtn")}</button>
+              <button type="button" className="primary" onClick={() => app.openFile()}>
+                {app.t("welcome.openBtn")}
+              </button>
             </div>
           ) : mode === "list" ? (
             <div className="home-rec-table">
@@ -289,7 +385,7 @@ export function Welcome() {
                       className="rdel"
                       title={app.t("welcome.removeTip")}
                       aria-label={app.t("welcome.removeAria", { name: r.name })}
-                      onClick={() => window.papiro.recentRemove(r.path).then(setRecent)}
+                      onClick={() => window.papyrus.recentRemove(r.path).then(setRecent)}
                     >
                       <Icon name="close" size={14} />
                     </button>
@@ -311,7 +407,7 @@ export function Welcome() {
                     className="rdel"
                     title={app.t("welcome.removeTip")}
                     aria-label={app.t("welcome.removeAria", { name: r.name })}
-                    onClick={() => window.papiro.recentRemove(r.path).then(setRecent)}
+                    onClick={() => window.papyrus.recentRemove(r.path).then(setRecent)}
                   >
                     <Icon name="close" size={13} />
                   </button>

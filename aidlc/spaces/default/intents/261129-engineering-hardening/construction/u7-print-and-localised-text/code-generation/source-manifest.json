@@ -1,0 +1,27 @@
+{
+  "stage": "code-generation",
+  "unit": "u7-print-and-localised-text",
+  "version": 1,
+  "writes": [
+    { "path": "src/main/print-layout.ts" },
+    { "path": "src/main/index.ts" },
+    { "path": "src/main/engine-worker.ts" },
+    { "path": "src/main/markdown.ts" },
+    { "path": "src/engine/core.ts" },
+    { "path": "src/engine/sign.ts" },
+    { "path": "src/engine/tier1.ts" },
+    { "path": "src/engine/tables.ts" },
+    { "path": "src/engine/forms.ts" },
+    { "path": "src/engine/ocr-node.ts" },
+    { "path": "src/engine/ocr-paddle.ts" },
+    { "path": "src/shared/i18n.ts" },
+    { "path": "src/shared/engine-actions.ts" },
+    { "path": "test/print-layout.test.ts" },
+    { "path": "test/engine-language.test.ts" },
+    { "path": "src/renderer/src/PageView.tsx" },
+    { "path": "test/e2e.mjs" },
+    { "path": "package.json" },
+    { "path": "docs/ARCHITECTURE.md" },
+    { "path": "docs/ARCHITECTURE.pt-BR.md" }
+  ]
+}

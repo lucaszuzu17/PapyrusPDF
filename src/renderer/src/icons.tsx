@@ -1,116 +1,32 @@
-// Ícones próprios em SVG (traço 24×24).
+// Own SVG icons (24×24 stroke).
 import type { JSX } from "react";
+import { ANNOTATE_DRAWINGS } from "./icons/annotate-drawings.tsx";
+import { FILE_DRAWINGS } from "./icons/file-drawings.tsx";
+import { PAGES_DRAWINGS } from "./icons/pages-drawings.tsx";
+import { PROTECT_DRAWINGS } from "./icons/protect-drawings.tsx";
+import { VIEW_DRAWINGS } from "./icons/view-drawings.tsx";
 
 const P: Record<string, JSX.Element> = {
-  open: <><path d="M3 7h6l2 2h10v10H3z" /><path d="M3 7V5h6l2 2" /></>,
-  save: <><path d="M5 3h11l3 3v15H5z" /><path d="M8 3v6h8V3M8 21v-7h8v7" /></>,
-  saveAs: <><path d="M5 3h11l3 3v7M5 3v18h8" /><path d="M8 3v6h8V3" /><path d="M15 21l6-6M18 15h3v3" /></>,
-  merge: <><rect x="3" y="3" width="8" height="11" rx="1" /><rect x="13" y="10" width="8" height="11" rx="1" /><path d="M11 8h4v2" /></>,
-  select: <><path d="M5 3l14 8-6 2-2 6z" /></>,
-  hand: <><path d="M8 13V5a1.5 1.5 0 013 0v6M11 11V4a1.5 1.5 0 013 0v7M14 11V6a1.5 1.5 0 013 0v8c0 4-3 7-7 7-3 0-5-2-6-4l-2-4a1.5 1.5 0 012.5-1.5L8 14" /></>,
-  zoomIn: <><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5L20 20M7 10h6M10 7v6" /></>,
-  zoomOut: <><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5L20 20M7 10h6" /></>,
-  fitWidth: <><path d="M3 12h18M6 9l-3 3 3 3M18 9l3 3-3 3" /><path d="M3 4v16M21 4v16" /></>,
-  undo: <><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 010 12h-3" /></>,
-  redo: <><path d="M15 14l5-5-5-5" /><path d="M20 9H10a6 6 0 000 12h3" /></>,
-  highlight: <><path d="M4 20h16" /><path d="M7 16l1-4 8-8 3 3-8 8z" /></>,
-  underline: <><path d="M7 4v7a5 5 0 0010 0V4M5 20h14" /></>,
-  strike: <><path d="M5 12h14M16 7a4 3 0 00-8 0c0 4 8 3 8 7a4 3 0 01-8 1" /></>,
-  note: <><path d="M4 4h16v12H9l-5 4z" /><path d="M8 9h8M8 12h5" /></>,
-  freetext: <><rect x="3" y="5" width="18" height="14" rx="1" /><path d="M8 9h8M12 9v7" /></>,
-  ink: <><path d="M3 17c3-6 5-6 6-3s3 3 5-2 4-6 7-4" /></>,
-  rect: <><rect x="4" y="6" width="16" height="12" /></>,
-  ellipse: <><ellipse cx="12" cy="12" rx="8" ry="6" /></>,
-  line: <><path d="M5 19L19 5" /></>,
-  arrow: <><path d="M5 19L19 5M10 5h9v9" /></>,
-  editText: <><path d="M4 6V4h12v2M10 4v14M7 18h6" /><path d="M14 20l6-6 2 2-6 6h-2z" /></>,
-  rotateCw: <><path d="M20 4v6h-6" /><path d="M20 10a8 8 0 10-2 7" /></>,
-  rotateCcw: <><path d="M4 4v6h6" /><path d="M4 10a8 8 0 112 7" /></>,
-  trash: <><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14" /></>,
-  blank: <><path d="M6 3h9l4 4v14H6z" /><path d="M12 10v6M9 13h6" /></>,
-  insertFile: <><path d="M6 3h9l4 4v14H6z" /><path d="M15 3v4h4M9 14h6M12 11v6" /></>,
-  extract: <><path d="M6 3h9l4 4v14H6z" /><path d="M12 9v8M9 14l3 3 3-3" /></>,
-  split: <><path d="M6 3h12v7H6zM6 14h12v7H6z" /><path d="M3 12h3M18 12h3" /></>,
-  grid: <><rect x="4" y="4" width="7" height="7" /><rect x="13" y="4" width="7" height="7" /><rect x="4" y="13" width="7" height="7" /><rect x="13" y="13" width="7" height="7" /></>,
-  sign: <><path d="M3 18c4 0 4-10 7-10s0 9 3 9 2-4 4-4 2 3 4 3" /><path d="M3 21h18" /></>,
-  clear: <><circle cx="12" cy="12" r="8" /><path d="M8 8l8 8" /></>,
-  redact: <><rect x="3" y="8" width="18" height="8" fill="currentColor" /><path d="M3 4h10M3 20h14" /></>,
-  apply: <><path d="M5 12l4 4 10-10" /></>,
-  ocr: <><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" /><path d="M8 9h8M8 12h8M8 15h5" /></>,
-  ocrAll: <><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4" /><path d="M8 8h8M8 11h8M8 14h8M8 17h4" /></>,
-  search: <><circle cx="10" cy="10" r="6" /><path d="M14.5 14.5L20 20" /></>,
-  pages: <><rect x="5" y="3" width="10" height="13" /><rect x="9" y="8" width="10" height="13" /></>,
-  bookmark: <><path d="M6 3h12v18l-6-4-6 4z" /></>,
-  comments: <><path d="M4 4h16v12H9l-5 4z" /></>,
-  close: <><path d="M6 6l12 12M18 6L6 18" /></>,
-  copy: <><rect x="8" y="8" width="12" height="12" /><path d="M4 16V4h12" /></>,
-  chevL: <><path d="M15 6l-6 6 6 6" /></>,
-  chevR: <><path d="M9 6l6 6-6 6" /></>,
-  form: <><rect x="3" y="5" width="18" height="14" /><path d="M6 10h6M6 14h12" /></>,
-  print: <><path d="M7 8V3h10v5" /><rect x="3" y="8" width="18" height="9" rx="1" /><path d="M7 14h10v7H7z" /></>,
-  compress: <><path d="M6 3h9l4 4v14H6z" /><path d="M12 8v3M10 9.5l2 2 2-2M12 19v-3M10 17.5l2-2 2 2M9 13.5h6" /></>,
-  image: <><rect x="3" y="5" width="18" height="14" rx="1" /><circle cx="8.5" cy="10" r="1.6" /><path d="M21 16l-5-5-8 8" /></>,
-  imageOut: <><path d="M12 5H4v14h16v-7" /><path d="M20 15l-4-4-7 7" /><path d="M15 6h6M18 3l3 3-3 3" /></>,
-  lock: <><rect x="5" y="11" width="14" height="10" rx="1.5" /><path d="M8 11V8a4 4 0 018 0v3" /><path d="M12 15v2.5" /></>,
-  unlock: <><rect x="5" y="11" width="14" height="10" rx="1.5" /><path d="M8 11V8a4 4 0 017.5-2" /><path d="M12 15v2.5" /></>,
-  header: <><rect x="5" y="3" width="14" height="18" /><path d="M8 6.5h8M8 17.5h8" /></>,
-  number: <><rect x="5" y="3" width="14" height="18" /><path d="M11 13l1.5-1v5M10.5 17h3" /></>,
-  watermark: <><rect x="5" y="3" width="14" height="18" /><path d="M8 16l8-8M8 12l4-4M12 16l4-4" /></>,
-  watermarkOff: <><rect x="5" y="3" width="14" height="18" /><path d="M8 16l8-8M8 12l4-4" /><circle cx="17" cy="17" r="4.2" fill="var(--bg, #fff)" /><path d="M15.3 15.3l3.4 3.4M18.7 15.3l-3.4 3.4" /></>,
-  stamp: <><path d="M9 4h6v4l1.5 5h-9L9 8z" /><path d="M5 13h14v4H5zM5 20.5h14" /></>,
-  folder: <><path d="M3 6h7l2 2h9v11H3z" /></>,
-  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
-  onePage: <><rect x="7" y="3" width="10" height="13" /><path d="M7 19.5h10" /></>,
-  twoPages: <><rect x="2.5" y="4" width="8.5" height="12" /><rect x="13" y="4" width="8.5" height="12" /><path d="M2.5 19.5h19" /></>,
-  fullscreen: <><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></>,
-  toWord: <><path d="M6 3h9l4 4v14H6z" /><path d="M15 3v4h4" /><path d="M8.5 11l1.3 6 2.2-4.5 2.2 4.5 1.3-6" /></>,
-  toText: <><path d="M6 3h9l4 4v14H6z" /><path d="M15 3v4h4" /><path d="M9 11h7M9 14h7M9 17h4" /></>,
-  plus: <><path d="M12 5v14M5 12h14" /></>,
-  language: <><circle cx="12" cy="12" r="8.5" /><path d="M3.5 12h17M12 3.5c3 3.2 3 13.8 0 17M12 3.5c-3 3.2-3 13.8 0 17" /></>,
-  replace: <><path d="M4 7h10l-3-3M20 17H10l3 3" /><path d="M15 4h5v5M4 15h5v5" /></>,
-  addText: <><path d="M4 6V4h12v2M10 4v14M7 18h6" /><path d="M18 14v6M15 17h6" /></>,
-  overlayImg: <><rect x="3" y="4" width="14" height="12" rx="1" /><circle cx="7.5" cy="8.5" r="1.4" /><path d="M17 12l-3.5-3.5L7 15" /><path d="M18 14v7M14.5 17.5h7" /></>,
-  crop: <><path d="M6 2v14a2 2 0 002 2h14" /><path d="M18 22V8a2 2 0 00-2-2H2" /></>,
-  pageSize: <><rect x="5" y="3" width="14" height="18" rx="1" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
-  flatten: <><path d="M4 17l8 4 8-4M4 12l8 4 8-4M12 3l8 4-8 4-8-4z" /></>,
-  sanitize: <><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z" /><path d="M9 12l2 2 4-4" /></>,
-  compare: <><rect x="3" y="4" width="8" height="16" rx="1" /><rect x="13" y="4" width="8" height="16" rx="1" /><path d="M6 9h2M16 9h2M16 13h2" /></>,
-  csv: <><rect x="3" y="4" width="18" height="16" rx="1" /><path d="M3 10h18M3 15h18M9 4v16M15 4v16" /></>,
-  ruler: <><path d="M3 15L15 3l6 6L9 21z" /><path d="M7 11l2 2M10 8l2 2M13 5l2 2" /></>,
-  readMode: <><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" /></>,
-  batch: <><rect x="3" y="5" width="12" height="14" rx="1" /><path d="M7 3h10a2 2 0 012 2v12" /><path d="M7 10h4M7 13h4" /></>,
-  smartRedact: <><rect x="3" y="9" width="13" height="6" fill="currentColor" /><path d="M3 5h9M3 19h11" /><path d="M19 4l1 2.5L22.5 7.5 20 8.5 19 11l-1-2.5L15.5 7.5 18 6.5z" /></>,
-  bates: <><rect x="3" y="5" width="18" height="14" rx="1.5" /><path d="M6.5 10h3M6.5 14h3M12 10h5.5M12 14h5.5" /></>,
-  pageLabel: <><path d="M4 7h11l5 5-5 5H4z" /><circle cx="8.5" cy="12" r="1.2" /></>,
-  link: <><path d="M10 14a4 4 0 005.6 0l2.8-2.8a4 4 0 00-5.6-5.6L11 7.4" /><path d="M14 10a4 4 0 00-5.6 0L5.6 12.8a4 4 0 005.6 5.6L13 16.6" /></>,
-  attachments: <><path d="M21 11.5l-8.8 8.8a5 5 0 01-7.1-7.1l9.2-9.2a3.3 3.3 0 014.7 4.7l-9.2 9.2a1.7 1.7 0 01-2.4-2.4l8.5-8.5" /></>,
-  layers: <><path d="M12 3l9 4.5-9 4.5-9-4.5z" /><path d="M3 12l9 4.5 9-4.5" /><path d="M3 16.5L12 21l9-4.5" /></>,
-  sparkle: <><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" /></>,
-  exportSummary: <><path d="M6 3h9l4 4v14H6z" /><path d="M15 3v4h4M9 12h6M9 15h4M16 17l2.5 2.5L21 17" /></>,
-  certSign: <><rect x="3" y="4" width="18" height="13" rx="1.5" /><path d="M7 9h6M7 12h4" /><circle cx="16.5" cy="14" r="3" /><path d="M15 16.5L14 21l2.5-1.5L19 21l-1-4.5" /></>,
-  certVerify: <><path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6z" /><path d="M8.5 12l2.3 2.3 4.7-4.8" /></>,
-  formField: <><rect x="3" y="6" width="18" height="12" rx="1.5" /><path d="M7 10v4M11 12h6" /></>,
-  autoForm: <><rect x="3" y="6" width="14" height="12" rx="1.5" /><path d="M6 10h6M6 14h8" /><path d="M19 4l.8 2.2L22 7l-2.2.8L19 10l-.8-2.2L16 7l2.2-.8z" /></>,
-  htmlPdf: <><path d="M8 7l-4 5 4 5M16 7l4 5-4 5M13 5l-2 14" /></>,
-  speak: <><path d="M4 9v6h4l5 4V5L8 9z" /><path d="M16.5 8.5a5 5 0 010 7M19 6a8.5 8.5 0 010 12" /></>,
-  pause: <><path d="M8 5v14M16 5v14" /></>,
-  stop: <><rect x="6" y="6" width="12" height="12" rx="1" /></>,
-  home: <><path d="M3 10.5L12 3l9 7.5" /><path d="M5.5 9.5V20h13V9.5" /></>,
-  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2.5M12 19v2.5M4.5 12H2M22 12h-2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8" /></>,
-  moon: <><path d="M20.5 13.5A8.5 8.5 0 1110.5 3.5a6.8 6.8 0 0010 10z" /></>,
-  chevUp: <><path d="M6 15l6-6 6 6" /></>,
-  chevDown: <><path d="M6 9l6 6 6-6" /></>,
-  list: <><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" /></>,
-  firstPage: <><path d="M7 6v12M17 6l-6 6 6 6" /></>,
-  lastPage: <><path d="M17 6v12M7 6l6 6-6 6" /></>,
-  info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></>,
-  back: <><path d="M19 12H5M11 6l-6 6 6 6" /></>,
+  ...ANNOTATE_DRAWINGS,
+  ...FILE_DRAWINGS,
+  ...PAGES_DRAWINGS,
+  ...PROTECT_DRAWINGS,
+  ...VIEW_DRAWINGS,
 };
 
 export function Icon({ name, size = 20 }: { name: string; size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.7}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       {P[name] ?? <circle cx="12" cy="12" r="8" />}
     </svg>
   );

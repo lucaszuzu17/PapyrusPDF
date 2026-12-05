@@ -25,11 +25,17 @@
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test test/engine.test.ts test/features.test.ts test/review.test.ts test/pacote-a.test.ts test/protecao.test.ts test/text-editing.test.ts test/new-features.test.ts test/tier1.test.ts test/tier2.test.ts test/i18n.test.ts test/print.test.ts test/ocr-neural.test.ts",
+    "test": "node --test test/signature-range.test.ts test/signed-drafts.test.ts test/restore-drafts.test.ts test/engine.test.ts test/features.test.ts test/review.test.ts test/fonts-and-conversion.test.ts test/watermark-and-protection.test.ts test/text-editing.test.ts test/text-editing-type3.test.ts test/new-features.test.ts test/tier1.test.ts test/tier2.test.ts test/i18n.test.ts test/print.test.ts test/ocr-neural.test.ts test/docs.test.ts test/tooling.test.ts test/recovery.test.ts test/autosave.test.ts test/batch-output.test.ts test/signed-save.test.ts test/rewrite-guard.test.ts test/random-password.test.ts test/csv.test.ts test/engine-actions.test.ts test/ipc-args.test.ts test/test-hook.test.ts test/window-security.test.ts test/print-layout.test.ts test/engine-language.test.ts test/engine-language-documents.test.ts test/file-size.test.ts test/settings-migration.test.ts test/english-names.test.ts",
+    "test:coverage": "node --test --experimental-test-coverage test/signature-range.test.ts test/signed-drafts.test.ts test/restore-drafts.test.ts test/engine.test.ts test/features.test.ts test/review.test.ts test/fonts-and-conversion.test.ts test/watermark-and-protection.test.ts test/text-editing.test.ts test/text-editing-type3.test.ts test/new-features.test.ts test/tier1.test.ts test/tier2.test.ts test/i18n.test.ts test/print.test.ts test/ocr-neural.test.ts test/docs.test.ts test/tooling.test.ts test/recovery.test.ts test/autosave.test.ts test/batch-output.test.ts test/signed-save.test.ts test/rewrite-guard.test.ts test/random-password.test.ts test/csv.test.ts test/engine-actions.test.ts test/ipc-args.test.ts test/test-hook.test.ts test/window-security.test.ts test/print-layout.test.ts test/engine-language.test.ts test/engine-language-documents.test.ts test/file-size.test.ts test/settings-migration.test.ts test/english-names.test.ts",
+    "lint": "biome lint --error-on-warnings .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
     "fixtures": "node test/fixtures.ts",
-    "e2e": "electron-vite build && node test/run-e2e.mjs",
+    "build:e2e": "electron-vite build --mode e2e",
+    "e2e": "npm run build:e2e && node test/run-e2e.mjs",
     "icon": "node build/make-icon.ts",
-    "dist": "electron-vite build && electron-builder --win nsis --x64",
+    "dist": "electron-vite build && node build/check-no-test-hook.ts && electron-builder --win nsis --x64",
+    "dist:e2e": "npm run build:e2e && electron-builder --win dir --x64 -c.directories.output=dist-test -c.extraMetadata.main=./out-test/main/index.js \"-c.files=out-test/**\" \"-c.files=!out/**\"",
     "e2e:dist": "node test/run-e2e.mjs --packaged"
   },
   "dependencies": {
@@ -42,6 +48,7 @@
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.9",
     "@types/node": "^26.6.6",
     "@types/node-forge": "^1.3.14",
     "@types/react": "^19.3.0",

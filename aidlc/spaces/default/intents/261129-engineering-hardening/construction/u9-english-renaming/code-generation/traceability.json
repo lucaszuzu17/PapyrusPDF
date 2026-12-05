@@ -1,0 +1,16 @@
+{
+  "stage": "code-generation",
+  "unit": "u9-english-renaming",
+  "version": 1,
+  "upstream_ids": ["FR5.1", "FR5.2", "FR5.3", "FR5.4", "FR5.5", "FR5.6", "FR5.7", "FR5.8"],
+  "coverage": [
+    { "id": "FR5.1", "status": "OK", "target": "test/english-names.test.ts" },
+    { "id": "FR5.2", "status": "OK", "target": "test/run-e2e.mjs" },
+    { "id": "FR5.3", "status": "OK", "target": "src/engine/types.ts" },
+    { "id": "FR5.4", "status": "OK", "target": "src/preload/index.ts" },
+    { "id": "FR5.5", "status": "OK", "target": "src/shared/settings-migration.ts" },
+    { "id": "FR5.6", "status": "OK", "target": "src/engine/topics/decorate.ts" },
+    { "id": "FR5.7", "status": "OK", "target": "src/engine/watermarks.ts" },
+    { "id": "FR5.8", "status": "OK", "target": "test/english-names.test.ts" }
+  ]
+}

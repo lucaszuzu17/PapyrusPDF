@@ -1,0 +1,22 @@
+{
+  "stage": "code-generation",
+  "unit": "u4-recovery-and-batch-safety",
+  "version": 1,
+  "writes": [
+    { "path": "src/shared/recovery-ids.ts" },
+    { "path": "src/main/recovery-store.ts" },
+    { "path": "src/main/batch-output.ts" },
+    { "path": "src/renderer/src/autosave.ts" },
+    { "path": "src/main/index.ts" },
+    { "path": "src/preload/index.ts" },
+    { "path": "src/main/engine-worker.ts" },
+    { "path": "src/renderer/src/state.tsx" },
+    { "path": "src/renderer/src/api.ts" },
+    { "path": "src/renderer/src/features.ts" },
+    { "path": "src/shared/i18n.ts" },
+    { "path": "package.json" },
+    { "path": "test/recovery.test.ts" },
+    { "path": "test/autosave.test.ts" },
+    { "path": "test/batch-output.test.ts" }
+  ]
+}

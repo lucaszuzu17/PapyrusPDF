@@ -1,8 +1,7 @@
-import type { PapiroApi } from "../../preload/index.ts";
+import type { PapyrusApi } from "../../preload/index.ts";
 
 declare global {
   interface Window {
-    papiro: PapiroApi;
+    papyrus: PapyrusApi;
   }
 }
-export {};

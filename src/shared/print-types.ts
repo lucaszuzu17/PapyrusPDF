@@ -1,4 +1,4 @@
-// Tipos e cálculos puros do diálogo de impressão (estilo Foxit).
+// Types and pure calculations of the print dialog (Foxit style).
 
 export interface PrinterInfo {
   name: string;
@@ -19,7 +19,7 @@ export type BookletSubset = "both" | "front" | "back";
 export type BookletBinding = "left" | "right";
 
 export interface PrintJobOptions {
-  printer: string; // "" = impressora padrão do sistema
+  printer: string; // "" = default system printer
   copies: number;
   collate: boolean;
   grayscale: boolean;
@@ -33,23 +33,23 @@ export interface PrintJobOptions {
   currentPage: number;
 
   handling: PrintHandlingMode;
-  // Dimensionar
+  // Size
   scaleMode: PrintScaleMode;
   customScale: number; // % (10..400)
   choosePaperByPdfSize: boolean;
-  // Lado a lado (pôster)
+  // Side by side (poster)
   tileScale: number; // % (10..400)
   tileOverlapMm: number; // mm (0..50)
   tileCutMarks: boolean;
-  // Várias páginas por folha (N-up)
+  // Several pages per sheet (N-up)
   pagesPerSheet: 2 | 4 | 6 | 9 | 16;
   multipleOrder: MultipleOrder;
   multipleBorder: boolean;
-  // Livreto
+  // Booklet
   bookletSubset: BookletSubset;
   bookletBinding: BookletBinding;
 
-  // Papel & orientação
+  // Paper & orientation
   duplex: boolean;
   duplexEdge: "long" | "short";
   autoRotate: boolean;
@@ -58,11 +58,11 @@ export interface PrintJobOptions {
   paperSize: PaperSizeId;
   printWhat: PrintWhat;
 
-  /** Quando true, abre o diálogo nativo de impressão do Windows (Propriedades / sistema). */
+  /** When true, opens the native Windows print dialog (Properties / system). */
   systemDialog?: boolean;
 }
 
-/** Dimensões em milímetros (retrato: largura <= altura). */
+/** Dimensions in millimetres (portrait: width <= height). */
 export const PAPER_MM: Record<PaperSizeId, { w: number; h: number; label: string }> = {
   A4: { w: 210, h: 297, label: "A4 (21,0 × 29,7 cm)" },
   Letter: { w: 215.9, h: 279.4, label: "Carta / Letter (21,6 × 27,9 cm)" },
@@ -109,7 +109,7 @@ export function defaultPrintOptions(currentPage = 0, printer = ""): PrintJobOpti
   };
 }
 
-/** Interpreta faixas como "1, 3-5, 9" em índices base-0 válidos dentro de [0, total - 1]. */
+/** Reads ranges such as "1, 3-5, 9" as valid base-0 indexes within [0, total - 1]. */
 export function parsePageRanges(spec: string, total: number): number[] {
   if (total <= 0) return [];
   const out: number[] = [];
@@ -124,20 +124,26 @@ export function parsePageRanges(spec: string, total: number): number[] {
       const step = a <= b ? 1 : -1;
       for (let p = a; step > 0 ? p <= b : p >= b; p += step) {
         const idx = p - 1;
-        if (!seen.has(idx)) { seen.add(idx); out.push(idx); }
+        if (!seen.has(idx)) {
+          seen.add(idx);
+          out.push(idx);
+        }
       }
     } else if (/^\d+$/.test(part)) {
       const p = Number(part);
       if (p >= 1 && p <= total) {
         const idx = p - 1;
-        if (!seen.has(idx)) { seen.add(idx); out.push(idx); }
+        if (!seen.has(idx)) {
+          seen.add(idx);
+          out.push(idx);
+        }
       }
     }
   }
   return out;
 }
 
-/** Resolve a lista ordenada final de páginas (base-0) a imprimir. */
+/** Resolves the final ordered list of pages (base-0) to print. */
 export function resolvePrintPages(
   opts: Pick<PrintJobOptions, "rangeMode" | "customRange" | "subset" | "reverse" | "currentPage">,
   total: number,
@@ -152,13 +158,14 @@ export function resolvePrintPages(
   } else {
     pages = Array.from({ length: total }, (_, i) => i);
   }
-  if (opts.subset === "odd") pages = pages.filter((p) => p % 2 === 0); // página 1 = índice 0
+  if (opts.subset === "odd")
+    pages = pages.filter((p) => p % 2 === 0); // page 1 = index 0
   else if (opts.subset === "even") pages = pages.filter((p) => p % 2 === 1);
   if (opts.reverse) pages = [...pages].reverse();
   return pages;
 }
 
-/** Resolve as dimensões da folha em mm levando em conta orientação e auto-rotação. */
+/** Resolves the sheet's dimensions in mm, taking orientation and auto-rotation into account. */
 export function resolvePaperMm(
   paperSize: PaperSizeId,
   orientation: PrintOrientation,
@@ -181,7 +188,7 @@ export function resolvePaperMm(
     : { w: Math.min(base.w, base.h), h: Math.max(base.w, base.h), landscape: false };
 }
 
-/** Calcula a escala efetiva (em %, ex.: 95.52) no modo Dimensionar considerando margem imprimível padrão (5 mm). */
+/** Computes the effective scale (in %, e.g. 95.52) in Size mode, with the default printable margin (5 mm). */
 export function computeScalePct(
   docWmm: number,
   docHmm: number,
@@ -201,7 +208,7 @@ export function computeScalePct(
   return fit;
 }
 
-/** Calcula grade (colunas × linhas) no modo Páginas Grandes Lado a Lado (pôster). */
+/** Computes the grid (columns × rows) in the mode for large pages side by side (poster). */
 export function computeTileGrid(
   docWmm: number,
   docHmm: number,
@@ -210,7 +217,16 @@ export function computeTileGrid(
   tileScalePct: number,
   overlapMm: number,
   marginMm = 6,
-): { cols: number; rows: number; scaledW: number; scaledH: number; tileW: number; tileH: number; stepX: number; stepY: number } {
+): {
+  cols: number;
+  rows: number;
+  scaledW: number;
+  scaledH: number;
+  tileW: number;
+  tileH: number;
+  stepX: number;
+  stepY: number;
+} {
   const s = Math.max(10, Math.min(400, tileScalePct || 100)) / 100;
   const scaledW = docWmm * s;
   const scaledH = docHmm * s;
@@ -224,18 +240,23 @@ export function computeTileGrid(
   return { cols, rows, scaledW, scaledH, tileW, tileH, stepX, stepY };
 }
 
-/** Grade (colunas × linhas) para Várias Páginas Por Folha (N-up). */
+/** Grid (columns × rows) for several pages per sheet (N-up). */
 export function multipleGrid(perSheet: 2 | 4 | 6 | 9 | 16, sheetLandscape: boolean): { cols: number; rows: number } {
   switch (perSheet) {
-    case 2: return sheetLandscape ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
-    case 4: return { cols: 2, rows: 2 };
-    case 6: return sheetLandscape ? { cols: 3, rows: 2 } : { cols: 2, rows: 3 };
-    case 9: return { cols: 3, rows: 3 };
-    case 16: return { cols: 4, rows: 4 };
+    case 2:
+      return sheetLandscape ? { cols: 2, rows: 1 } : { cols: 1, rows: 2 };
+    case 4:
+      return { cols: 2, rows: 2 };
+    case 6:
+      return sheetLandscape ? { cols: 3, rows: 2 } : { cols: 2, rows: 3 };
+    case 9:
+      return { cols: 3, rows: 3 };
+    case 16:
+      return { cols: 4, rows: 4 };
   }
 }
 
-/** Gera pares [esquerda, direita] de páginas (null = verso em branco) para impressão em Livreto. */
+/** Makes pairs [left, right] of pages (null = blank back) for booklet printing. */
 export function computeBookletSpreads(
   pages: number[],
   binding: BookletBinding,
@@ -247,7 +268,7 @@ export function computeBookletSpreads(
   const spreads: [number | null, number | null][] = [];
   const sheets = padded / 4;
   for (let s = 0; s < sheets; s++) {
-    // frente da folha: [última, primeira]; verso da folha: [segunda, penúltima]
+    // front of the sheet: [last, first]; back of the sheet: [second, last but one]
     const fLeft = slots[padded - 1 - 2 * s];
     const fRight = slots[2 * s];
     const bLeft = slots[2 * s + 1];

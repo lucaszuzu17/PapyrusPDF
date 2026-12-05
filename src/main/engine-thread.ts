@@ -1,0 +1,78 @@
+import { join } from "node:path";
+import { app, ipcMain } from "electron";
+import { checkEngineCall, type EngineCaller, type EngineRefusal } from "../shared/engine-actions.ts";
+import type { I18nKey } from "../shared/i18n.ts";
+import createEngineWorker from "./engine-worker.ts?nodeWorker";
+import { curLang, mt, state } from "./main-state.ts";
+
+// ---------- engine thread ----------
+let worker: ReturnType<typeof createEngineWorker> | null = null;
+let seq = 0;
+const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+/** What the engine thread posts back: a progress event, or the reply to call `id` (a result, a refusal or an error). */
+type WorkerMessage = {
+  event?: string;
+  data?: unknown;
+  id: number;
+  result?: unknown;
+  refused?: EngineRefusal;
+  error?: string;
+};
+const REFUSAL_MESSAGES: Record<EngineRefusal, I18nKey> = {
+  unknownAction: "main.engineUnknownAction",
+  mainOnly: "main.engineMainOnly",
+  badArguments: "main.engineBadArguments",
+};
+const refusalError = (refused: EngineRefusal) => new Error(mt(REFUSAL_MESSAGES[refused]));
+// If the engine thread crashes, whoever was waiting for an answer is told (instead of spinning forever).
+let engineDead: string | null = null;
+const engineFailed = (why: unknown) => {
+  if (why) console.error("[engine]", why);
+  engineDead = mt("main.engineDead");
+  for (const w of waiting.values()) w.reject(new Error(engineDead));
+  waiting.clear();
+};
+/** Starts the engine thread (only in the first instance of the app). */
+export function startEngine(first: boolean): void {
+  worker = first ? createEngineWorker({ workerData: { ocrCache: join(app.getPath("userData"), "ocr-cache") } }) : null;
+  worker?.on("message", (msg: WorkerMessage) => {
+    if (msg.event) {
+      state.win?.webContents.send(msg.event, msg.data);
+      return;
+    }
+    const w = waiting.get(msg.id);
+    if (!w) return;
+    waiting.delete(msg.id);
+    if (msg.refused) w.reject(refusalError(msg.refused));
+    else if (msg.error) w.reject(new Error(msg.error));
+    else w.resolve(msg.result);
+  });
+  worker?.on("error", engineFailed);
+  worker?.on("exit", () => engineFailed(null));
+}
+export const stopEngine = () => worker?.terminate();
+/**
+ * Asks the engine thread, which checks the call against the allowed-action list; `caller` is who asked. Every
+ * message carries the app's language, so a change of language applies from the next action on (ADR-009).
+ */
+export const callEngine = (method: string, args: unknown[], doc = state.activeDoc, caller: EngineCaller = "main") =>
+  new Promise<unknown>((resolve, reject) => {
+    if (!worker) return reject(new Error(mt("main.engineUnavailable")));
+    if (engineDead) return reject(new Error(engineDead));
+    const id = ++seq;
+    waiting.set(id, { resolve, reject });
+    worker.postMessage({ id, doc, caller, lang: curLang(), method, args });
+  });
+
+/** A tab's document number, as the user interface counts them. */
+const isDocId = (doc: unknown): doc is number => Number.isSafeInteger(doc) && (doc as number) >= 0;
+
+export function registerEngineChannel(): void {
+  // The same check the worker makes, here already for what the user interface asks: a main-only action,
+  // an unknown one or a malformed call never reaches the worker.
+  ipcMain.handle("engine", (_e, doc: unknown, method: string, args: unknown[]) => {
+    const refused = isDocId(doc) ? checkEngineCall(method, args, "renderer") : "badArguments";
+    if (refused) throw refusalError(refused);
+    return callEngine(method, args, doc as number, "renderer");
+  });
+}

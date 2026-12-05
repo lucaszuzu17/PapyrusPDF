@@ -1,4 +1,4 @@
-// Testa o motor sem interface: node --test test/engine.test.ts
+// Tests the engine with no interface: node --test test/engine.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -10,7 +10,7 @@ import { createRecognizer } from "../src/engine/ocr-node.ts";
 const OUT = join(import.meta.dirname, "out");
 mkdirSync(OUT, { recursive: true });
 
-/** PDF de amostra com texto em duas fontes, gerado pelo próprio MuPDF. */
+/** Sample PDF with text in two fonts, made by MuPDF itself. */
 function samplePdf(pages = 3): Uint8Array {
   const buf = new mupdf.Buffer();
   const w = new mupdf.DocumentWriter(buf, "pdf", "");
@@ -37,7 +37,7 @@ function samplePdf(pages = 3): Uint8Array {
   return new Uint8Array(buf.asUint8Array());
 }
 
-/** PDF "escaneado": só uma imagem da página, sem texto. */
+/** "Scanned" PDF: only an image of the page, no text. */
 function scannedPdf(): Uint8Array {
   const eng = new PdfEngine();
   eng.open(samplePdf(1));
@@ -46,13 +46,18 @@ function scannedPdf(): Uint8Array {
   const w = new mupdf.DocumentWriter(buf, "pdf", "");
   const dev = w.beginPage([0, 0, 595, 842]);
   dev.fillImage(new mupdf.Image(png), [595, 0, 0, 842, 0, 0], 1);
-  w.endPage(); w.close();
+  w.endPage();
+  w.close();
   return new Uint8Array(buf.asUint8Array());
 }
 
-const allText = (e: PdfEngine, i: number) => e.pageText(i).flatMap((b) => b.lines.map((l) => l.text)).join("\n");
+const allText = (e: PdfEngine, i: number) =>
+  e
+    .pageText(i)
+    .flatMap((b) => b.lines.map((l) => l.text))
+    .join("\n");
 
-test("abre, renderiza e extrai texto com fonte e posição", () => {
+test("opens, renders and extracts text with font and position", () => {
   const e = new PdfEngine();
   const info = e.open(samplePdf());
   assert.equal(info.pageCount, 3);
@@ -66,41 +71,62 @@ test("abre, renderiza e extrai texto com fonte e posição", () => {
   assert.equal(e.search("coração").length, 3);
 });
 
-test("edita texto preservando o resto e com acentos", () => {
+test("edits text keeping the rest, with accents", () => {
   const e = new PdfEngine();
   e.open(samplePdf(1));
   const line = e.pageText(0).flatMap((b) => b.lines)[1];
   e.editText({
-    page: 0, area: line.bbox, text: "Parágrafo editado pelo PapyrusPDF: ç, ã, é, €.",
-    origin: line.origin, size: line.size, color: line.color, font: line.font,
+    page: 0,
+    area: line.bbox,
+    text: "Parágrafo editado pelo PapyrusPDF: ç, ã, é, €.",
+    origin: line.origin,
+    size: line.size,
+    color: line.color,
+    font: line.font,
   });
   const txt = allText(e, 0);
   assert.match(txt, /Parágrafo editado pelo PapyrusPDF: ç, ã, é, €\./);
   assert.doesNotMatch(txt, /O motor deve permitir/);
   assert.match(txt, /Relatório de teste/);
   assert.match(txt, /Ação, coração/);
-  // desfazer volta ao original; refazer reaplica
+  // undo goes back to the original; redo applies it again
   e.undo();
   assert.match(allText(e, 0), /O motor deve permitir/);
   e.redo();
   const saved = e.save();
-  writeFileSync(join(OUT, "editado.pdf"), saved);
-  const e2 = new PdfEngine(); e2.open(saved);
+  writeFileSync(join(OUT, "edited.pdf"), saved);
+  const e2 = new PdfEngine();
+  e2.open(saved);
   assert.match(allText(e2, 0), /Parágrafo editado/);
-  // depois de salvar o desfazer continua disponível (Tier 2) e o documento continua íntegro
+  // after saving, undo is still available (Tier 2) and the document is still sound
   assert.equal(e.info().canUndo, true);
   assert.match(allText(e, 0), /Parágrafo editado/);
 });
 
-test("anotações, redação e organização de páginas", () => {
+test("annotations, redaction and page organisation", () => {
   const e = new PdfEngine();
   e.open(samplePdf(3));
   const line = e.pageText(0).flatMap((b) => b.lines)[2];
   e.addAnnotation(0, { kind: "Highlight", quads: line.chars.map((c) => c.quad) });
   e.addAnnotation(0, { kind: "Text", at: [500, 80], contents: "Comentário" });
-  e.addAnnotation(0, { kind: "Ink", strokes: [[[80, 500], [120, 540], [160, 500]]] });
+  e.addAnnotation(0, {
+    kind: "Ink",
+    strokes: [
+      [
+        [80, 500],
+        [120, 540],
+        [160, 500],
+      ],
+    ],
+  });
   e.addAnnotation(0, { kind: "FreeText", rect: [72, 600, 300, 630], contents: "Caixa de texto" });
-  assert.deepEqual(e.annotations(0).map((a) => a.kind).sort(), ["FreeText", "Highlight", "Ink", "Text"]);
+  assert.deepEqual(
+    e
+      .annotations(0)
+      .map((a) => a.kind)
+      .sort(),
+    ["FreeText", "Highlight", "Ink", "Text"],
+  );
 
   const target = e.pageText(1).flatMap((b) => b.lines)[1];
   e.addAnnotation(1, { kind: "Redact", rect: target.bbox });
@@ -116,21 +142,24 @@ test("anotações, redação e organização de páginas", () => {
   e.deletePages([0]);
   e.insertFromPdf(samplePdf(2), -1);
   assert.equal(e.info().pageCount, 5);
-  const part = new PdfEngine(); part.open(e.extractPages([3, 4]));
+  const part = new PdfEngine();
+  part.open(e.extractPages([3, 4]));
   assert.equal(part.info().pageCount, 2);
   assert.equal(e.split(2).length, 3);
-  writeFileSync(join(OUT, "anotado.pdf"), e.save());
+  writeFileSync(join(OUT, "annotated.pdf"), e.save());
 });
 
-test("OCR em PDF escaneado cria texto pesquisável", { timeout: 180_000 }, async () => {
+test("OCR on a scanned PDF creates searchable text", { timeout: 180_000 }, async () => {
   const e = new PdfEngine();
   e.open(scannedPdf());
   assert.ok(e.needsOcr(0));
-  const ocr = await createRecognizer(join(tmpdir(), "papiro-ocr"));
+  const ocr = await createRecognizer(join(tmpdir(), "papyrus-ocr"));
   try {
     const { words } = await e.ocrPage(0, ocr.recognize, 300);
-    assert.ok(words > 10, `poucas palavras: ${words}`);
-  } finally { await ocr.dispose(); }
+    assert.ok(words > 10, `few words: ${words}`);
+  } finally {
+    await ocr.dispose();
+  }
   assert.ok(!e.needsOcr(0));
   assert.ok(e.search("Manaus").length >= 1, allText(e, 0));
   writeFileSync(join(OUT, "ocr.pdf"), e.save());

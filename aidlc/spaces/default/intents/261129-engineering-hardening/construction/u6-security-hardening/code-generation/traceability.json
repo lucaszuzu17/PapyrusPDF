@@ -1,0 +1,11 @@
+{
+  "stage": "code-generation",
+  "unit": "u6-security-hardening",
+  "upstream_ids": ["FR6.4", "FR6.5", "FR6.6", "FR6.9"],
+  "coverage": [
+    { "id": "FR6.4", "status": "OK", "target": "src/shared/random-password.ts" },
+    { "id": "FR6.5", "status": "OK", "target": "src/shared/engine-actions.ts" },
+    { "id": "FR6.6", "status": "OK", "target": "src/main/test-hook.ts" },
+    { "id": "FR6.9", "status": "OK", "target": "src/shared/csv.ts" }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "stage": "code-generation",
+  "unit": "u5-signed-pdf-save",
+  "version": 1,
+  "writes": [
+    { "path": "src/shared/signature-policy.ts" },
+    { "path": "src/renderer/src/rewrite-guard.ts" },
+    { "path": "src/engine/sign.ts" },
+    { "path": "src/engine/types.ts" },
+    { "path": "src/engine/core.ts" },
+    { "path": "src/renderer/src/api.ts" },
+    { "path": "src/renderer/src/state.tsx" },
+    { "path": "src/renderer/src/features.ts" },
+    { "path": "src/shared/i18n.ts" },
+    { "path": "package.json" },
+    { "path": "test/signed-save.test.ts" },
+    { "path": "test/rewrite-guard.test.ts" }
+  ]
+}

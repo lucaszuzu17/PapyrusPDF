@@ -1,29 +1,47 @@
-// Thread do motor: mantém os documentos abertos (um por aba) e responde às chamadas da interface.
-import { readFileSync, writeFileSync } from "node:fs";
+// Engine thread: keeps the open documents (one per tab) and answers the interface's calls.
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { PdfEngine, type Recognizer } from "../engine/core.ts";
 import { createRecognizer, type OcrQuality } from "../engine/ocr-node.ts";
 import type { BatchAction, BatchResult, SmartRedactRequest } from "../engine/types.ts";
+import { asUiLang, translate, type UiLang } from "../shared/i18n.ts";
+import {
+  checkEngineCall,
+  type EngineActionArgs,
+  type EngineActionName,
+  type EngineActionResult,
+  type EngineCaller,
+  type PrintSheetInfo,
+  type WorkerActions,
+} from "../shared/engine-actions.ts";
+import { type OutputPathOptions, resolveOutputPath, safeSuffix } from "./batch-output.ts";
 import { findSystemFont } from "./system-fonts.ts";
 
-type Call = { id: number; doc: number; method: string; args: unknown[] };
+/** `lang` is the app's language at the moment of the call; it is checked here like the rest of the message. */
+type Call = { id: number; doc: number; caller: EngineCaller; lang: unknown; method: string; args: unknown[] };
 
-/** Um motor por aba. A aba 0 existe desde o início (usada antes de qualquer documento abrir). */
+/** One engine per tab. Tab 0 exists from the start (used before any document is open). */
 const engines = new Map<number, PdfEngine>();
 const engineFor = (doc: number) => {
   let e = engines.get(doc);
-  if (!e) engines.set(doc, (e = new PdfEngine({ fonts: findSystemFont })));
+  if (!e) {
+    e = new PdfEngine({ fonts: findSystemFont });
+    engines.set(doc, e);
+  }
   return e;
 };
 
-// Um reconhecedor por combinação de idiomas + motor; trocar encerra o anterior.
+// One recogniser per combination of languages + engine; switching ends the one before.
 let ocr: { key: string; recognize: Recognizer; dispose: () => Promise<void> } | null = null;
-async function recognizer(langs: string, quality: OcrQuality = "neural"): Promise<Recognizer> {
-  // No modo neural (PP-OCRv5 Latin), o mesmo modelo atende PT/EN/ES sem precisar recarregar
+async function recognizer(langs: string, uiLang: UiLang, quality: OcrQuality = "neural"): Promise<Recognizer> {
+  // In the neural mode (PP-OCRv5 Latin), the same model serves PT/EN/ES with no need to reload
   const key = quality === "neural" ? "latin@neural" : `${langs}@${quality}`;
-  if (ocr && ocr.key !== key) { await ocr.dispose().catch(() => {}); ocr = null; }
-  if (!ocr) ocr = { key, ...(await createRecognizer(workerData.ocrCache as string, langs, quality)) };
+  if (ocr && ocr.key !== key) {
+    await ocr.dispose().catch(() => {});
+    ocr = null;
+  }
+  if (!ocr) ocr = { key, ...(await createRecognizer(workerData.ocrCache as string, langs, quality, uiLang)) };
   return ocr.recognize;
 }
 
@@ -32,21 +50,43 @@ const progress = (label: string, done: number, total: number) =>
 
 const recovering = new WeakMap<PdfEngine, Promise<void>>();
 
-/** Garante que fontes Type 3 sem /ToUnicode tenham o texto recuperado antes de extrair/buscar/exportar. */
+/** Makes sure Type 3 fonts without /ToUnicode have their text recovered before extracting/searching/exporting. */
 async function ensureReadableText(eng: PdfEngine, page?: number): Promise<void> {
   const inflight = recovering.get(eng);
   if (inflight) await inflight;
   if (!eng.hasUnmappedType3(page)) return;
   const job = (async () => {
-    const rec = await recognizer("por", "best");
+    const rec = await recognizer("por", eng.language(), "best");
     await eng.recoverType3(rec, page);
   })();
   recovering.set(eng, job);
-  try { await job; } finally { if (recovering.get(eng) === job) recovering.delete(eng); }
+  try {
+    await job;
+  } finally {
+    if (recovering.get(eng) === job) recovering.delete(eng);
+  }
 }
 
-/** Chamadas que precisam de mais do que o motor (OCR, arquivos, andamento). `this` é o motor da aba. */
-const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
+/** Where a batch result goes; when no name is free, the error says so in the app's language. */
+function batchOutputPath(outDir: string, name: string, opts: OutputPathOptions, lang: UiLang): string {
+  try {
+    return resolveOutputPath(outDir, name, existsSync, opts);
+  } catch (cause) {
+    throw new Error(translate(lang, "engine.batchNoFreeName", { name }), { cause });
+  }
+}
+
+type Handler<N extends EngineActionName> = (
+  this: PdfEngine,
+  ...args: EngineActionArgs<N>
+) => EngineActionResult<N> | Promise<EngineActionResult<N>>;
+/** Every worker action (`dispose` is handled with the message itself), plus the engine methods it extends. */
+type SpecialHandlers = { [N in Exclude<keyof WorkerActions, "dispose">]: Handler<N> } & {
+  [N in Exclude<EngineActionName, keyof WorkerActions>]?: Handler<N>;
+};
+
+/** Calls that need more than the engine (OCR, files, progress). `this` is the tab's engine. */
+const special: SpecialHandlers = {
   async pageText(index: number) {
     await ensureReadableText(this, index);
     return this.pageText(index);
@@ -82,7 +122,7 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
     return this.autoDetectFields(page);
   },
   async ocrPages(pages: number[], dpi = 300, langs = "por", quality: OcrQuality = "neural", cleanup = true) {
-    const rec = await recognizer(langs, quality);
+    const rec = await recognizer(langs, this.language(), quality);
     let words = 0;
     let deskewed = 0;
     let enhanced = 0;
@@ -105,8 +145,8 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
     return Array.from({ length: n }, (_, i) => i).filter((i) => this.needsOcr(i));
   },
   /**
-   * Prepara cada página para impressão: prefere SVG vetorial nítido (texto e linhas sem pixelização)
-   * e recorre a PNG em alta resolução para páginas rasterizadas muito pesadas ou quando `forceImage` está ativo.
+   * Prepares each page for printing: prefers sharp vector SVG (text and lines with no pixelation)
+   * and turns to high-resolution PNG for very heavy rasterised pages or when `forceImage` is on.
    */
   printFiles(
     dir: string,
@@ -120,9 +160,9 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
     const includeAnnots = opts?.includeAnnots ?? true;
     const forceImage = !!opts?.forceImage;
     const grayscale = !!opts?.grayscale;
-    const out: { name: string; w: number; h: number; wMm: number; hMm: number; pageIndex: number; vector: boolean }[] = [];
+    const out: PrintSheetInfo[] = [];
     list.forEach((index, k) => {
-      progress("Preparando impressão", k, list.length);
+      progress("Preparing to print", k, list.length);
       const p = info.pages[index];
       const rotate = autoRotate && p.width > p.height;
       const effWpt = rotate ? p.height : p.width;
@@ -133,72 +173,100 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
       if (svg) {
         const name = `p${String(k + 1).padStart(5, "0")}.svg`;
         writeFileSync(join(dir, name), svg, "utf8");
-        out.push({ name, w: wIn, h: hIn, wMm: (effWpt * 25.4) / 72, hMm: (effHpt * 25.4) / 72, pageIndex: index, vector: true });
+        out.push({
+          name,
+          w: wIn,
+          h: hIn,
+          wMm: (effWpt * 25.4) / 72,
+          hMm: (effHpt * 25.4) / 72,
+          pageIndex: index,
+          vector: true,
+        });
       } else {
         const longIn = Math.max(wIn, hIn);
         const eff = Math.min(dpi, 3500 / Math.max(1, longIn));
         const name = `p${String(k + 1).padStart(5, "0")}.png`;
         writeFileSync(join(dir, name), this.printImage(index, eff, { autoRotate, includeAnnots, grayscale }));
-        out.push({ name, w: wIn, h: hIn, wMm: (effWpt * 25.4) / 72, hMm: (effHpt * 25.4) / 72, pageIndex: index, vector: false });
+        out.push({
+          name,
+          w: wIn,
+          h: hIn,
+          wMm: (effWpt * 25.4) / 72,
+          hMm: (effHpt * 25.4) / 72,
+          pageIndex: index,
+          vector: false,
+        });
       }
     });
-    progress("Preparando impressão", list.length, list.length);
+    progress("Preparing to print", list.length, list.length);
     return out;
   },
-  /** Grava páginas como imagens em `dir`. Devolve os caminhos gravados. */
+  /** Writes pages as images to `dir`. Returns the paths written. */
   exportImages(dir: string, base: string, pages: number[], dpi: number, format: "png" | "jpg") {
     const digits = Math.max(3, String(this.info().pageCount).length);
     const out: string[] = [];
     pages.forEach((index, k) => {
-      progress("Exportando imagens", k, pages.length);
+      progress("Exporting images", k, pages.length);
       const path = join(dir, `${base}_p${String(index + 1).padStart(digits, "0")}.${format}`);
       writeFileSync(path, this.pageImage(index, dpi, format));
       out.push(path);
     });
-    progress("Exportando imagens", pages.length, pages.length);
+    progress("Exporting images", pages.length, pages.length);
     return out;
   },
-  /** Converte para Word e grava em `path`. */
+  /** Converts to Word and writes to `path`. */
   async saveDocx(path: string) {
     await ensureReadableText(this);
-    const bytes = this.exportDocx((done, total) => progress("Convertendo para Word", done, total));
+    const bytes = this.exportDocx((done, total) => progress("Converting to Word", done, total));
     writeFileSync(path, bytes);
     return bytes.length;
   },
-  /** Converte para texto (UTF-8 com BOM, que o Bloco de Notas reconhece) e grava em `path`. */
+  /** Converts to text (UTF-8 with a BOM, which Notepad recognises) and writes to `path`. */
   async saveText(path: string) {
     await ensureReadableText(this);
     const text = this.exportText();
-    writeFileSync(path, "\ufeff" + text, "utf8");
+    writeFileSync(path, `\ufeff${text}`, "utf8");
     return text.length;
   },
-  /** Extrai tabelas/dados tabulares em CSV (UTF-8 com BOM e `;`, compatível com Excel pt-BR). */
+  /** Extracts tables/tabular data as CSV (UTF-8 with a BOM and `;`, compatible with Excel pt-BR). */
   async saveCsv(path: string) {
     await ensureReadableText(this);
     const csv = this.exportCsv();
-    writeFileSync(path, "\ufeff" + csv, "utf8");
+    writeFileSync(path, `\ufeff${csv}`, "utf8");
     return csv.length;
   },
-  /** Executa uma ação ou pipeline de ações em lote sobre vários arquivos PDF e grava os resultados em `outDir`. */
-  async batchProcess(paths: string[], outDir: string, actionOrActions: BatchAction | BatchAction[]): Promise<BatchResult> {
+  /**
+   * Runs one action or a pipeline of actions as a batch over several PDF files and writes the results to `outDir`.
+   * Never overwrites a source or an existing file: a taken name gets `processedSuffix` (translated by the UI).
+   */
+  async batchProcess(
+    paths: string[],
+    outDir: string,
+    actionOrActions: BatchAction | BatchAction[],
+    processedSuffix?: string,
+  ): Promise<BatchResult> {
     const actions = Array.isArray(actionOrActions) ? actionOrActions : [actionOrActions];
     if (!actions.length) return { processed: 0, failed: [] };
     const failed: { file: string; error: string }[] = [];
     let processed = 0;
+    /** BatchJob.outputNames: the collision-free output path chosen for each source, in order. */
+    const outputNames: string[] = [];
+    const suffix = safeSuffix(processedSuffix);
     const ocrAction = actions.find((a): a is Extract<BatchAction, { kind: "ocr" }> => a.kind === "ocr");
-    const rec = ocrAction ? await recognizer(ocrAction.langs) : null;
+    const lang = this.language();
+    const rec = ocrAction ? await recognizer(ocrAction.langs, lang) : null;
     const batesCounters = new Map<number, number>();
     let batesEnd: number | undefined;
 
     for (let i = 0; i < paths.length; i++) {
       const p = paths[i];
       const name = basename(p);
-      progress(`Lote (${i + 1}/${paths.length}): ${name}`, i, paths.length);
-      const eng = new PdfEngine({ fonts: findSystemFont });
+      progress(`Batch (${i + 1}/${paths.length}): ${name}`, i, paths.length);
+      const eng = new PdfEngine({ fonts: findSystemFont, lang });
       try {
         const bytes = new Uint8Array(readFileSync(p));
         eng.open(bytes, name.replace(/\.pdf$/i, ""));
-        if (eng.needsPassword()) throw new Error("Arquivo protegido por senha.");
+        if (eng.needsPassword()) throw new Error(translate(lang, "engine.batchProtected"));
         let compressOpt: Extract<BatchAction, { kind: "compress" }> | null = null;
         for (let stepIdx = 0; stepIdx < actions.length; stepIdx++) {
           const action = actions[stepIdx];
@@ -212,7 +280,10 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
             }
             case "normalize": {
               const total = eng.info().pageCount;
-              eng.normalizePageSizes(Array.from({ length: total }, (_, k) => k), action.target);
+              eng.normalizePageSizes(
+                Array.from({ length: total }, (_, k) => k),
+                action.target,
+              );
               break;
             }
             case "redactPatterns": {
@@ -232,15 +303,19 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
               eng.flatten();
               break;
             case "watermark":
-              eng.addWatermark({ text: action.text, opacity: action.opacity ?? 0.18, angle: action.angle ?? 45, color: action.color });
+              eng.addWatermark({
+                text: action.text,
+                opacity: action.opacity ?? 0.18,
+                angle: action.angle ?? 45,
+                color: action.color,
+              });
               break;
             case "number":
               eng.addHeaderFooter({ items: [{ pos: action.pos, text: action.fmt }] });
               break;
             case "bates": {
-              const start = action.continuous !== false
-                ? (batesCounters.get(stepIdx) ?? action.startNumber)
-                : action.startNumber;
+              const start =
+                action.continuous !== false ? (batesCounters.get(stepIdx) ?? action.startNumber) : action.startNumber;
               const res = eng.addBatesNumbering({
                 prefix: action.prefix,
                 suffix: action.suffix,
@@ -261,10 +336,14 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
           }
         }
         const outBytes = compressOpt
-          ? (compressOpt.optimize ? eng.exportOptimized(compressOpt.optimize).bytes : eng.exportCompressed(compressOpt.level).bytes)
+          ? compressOpt.optimize
+            ? eng.exportOptimized(compressOpt.optimize).bytes
+            : eng.exportCompressed(compressOpt.level).bytes
           : eng.save();
-        const outPath = join(outDir, name);
-        writeFileSync(outPath, outBytes);
+        const outPath = batchOutputPath(outDir, name, { suffix, taken: outputNames }, lang);
+        // "wx": fail instead of overwriting if a file appeared at that path in the meantime
+        writeFileSync(outPath, outBytes, { flag: "wx" });
+        outputNames.push(outPath);
         processed++;
       } catch (e) {
         failed.push({ file: name, error: e instanceof Error ? e.message : String(e) });
@@ -272,14 +351,20 @@ const special: Record<string, (this: PdfEngine, ...a: any[]) => unknown> = {
         eng.close();
       }
     }
-    progress("Lote concluído", paths.length, paths.length);
+    progress("Batch finished", paths.length, paths.length);
     return { processed, failed, ...(batesEnd !== undefined ? { batesEnd } : {}) };
   },
 };
 
-parentPort!.on("message", async ({ id, doc, method, args }: Call) => {
+parentPort!.on("message", async ({ id, doc, caller, lang, method, args }: Call) => {
   try {
-    // fechar uma aba libera a memória do documento dela
+    // Only the actions on the allowed list run, with arguments that pass its checks (FR6.5).
+    const refused = checkEngineCall(method, args, caller);
+    if (refused) {
+      parentPort!.postMessage({ id, refused });
+      return;
+    }
+    // closing a tab frees the memory of its document
     if (method === "dispose") {
       engines.get(doc)?.close();
       engines.delete(doc);
@@ -287,11 +372,14 @@ parentPort!.on("message", async ({ id, doc, method, args }: Call) => {
       return;
     }
     const engine = engineFor(doc);
-    const fn = special[method] ?? (engine as any)[method];
-    if (typeof fn !== "function" || method.startsWith("_") || method === "constructor") throw new Error(`Método desconhecido: ${method}`);
+    engine.setLanguage(asUiLang(lang));
+    const source: object = Object.hasOwn(special, method) ? special : engine;
+    const fn: unknown = (source as Record<string, unknown>)[method];
+    if (typeof fn !== "function") throw new Error(`Missing engine action: ${method}`);
     const result = await fn.apply(engine, args);
     const transfer: ArrayBuffer[] = [];
-    if (result && (result as any).rgba instanceof Uint8ClampedArray) transfer.push((result as any).rgba.buffer);
+    const rgba = result ? (result as { rgba?: unknown }).rgba : undefined;
+    if (rgba instanceof Uint8ClampedArray) transfer.push(rgba.buffer as ArrayBuffer);
     parentPort!.postMessage({ id, result }, transfer);
   } catch (e) {
     parentPort!.postMessage({ id, error: e instanceof Error ? e.message : String(e) });

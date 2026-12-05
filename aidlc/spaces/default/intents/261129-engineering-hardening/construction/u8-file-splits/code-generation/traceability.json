@@ -1,0 +1,10 @@
+{
+  "stage": "code-generation",
+  "unit": "u8-file-splits",
+  "version": 1,
+  "upstream_ids": ["FR4.1", "FR4.2"],
+  "coverage": [
+    { "id": "FR4.1", "status": "OK", "target": "test/file-size.test.ts" },
+    { "id": "FR4.2", "status": "OK", "target": "src/engine/core.ts" }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "stage": "code-generation",
+  "unit": "u5-signed-pdf-save",
+  "upstream_ids": ["FR6.2"],
+  "coverage": [
+    { "id": "FR6.2", "status": "OK", "target": "src/engine/core.ts" }
+  ]
+}

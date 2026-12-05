@@ -1,0 +1,18 @@
+{
+  "stage": "code-generation",
+  "unit": "u1-contributor-docs",
+  "upstream_ids": ["FR1.1","FR1.2","FR1.3","FR1.4","FR1.5","FR1.6","FR1.7","FR1.8","FR1.9","FR2.7","FR7.1"],
+  "coverage": [
+    { "id": "FR1.1", "status": "OK", "target": "CONTRIBUTING.md" },
+    { "id": "FR1.2", "status": "OK", "target": "docs/ARCHITECTURE.md" },
+    { "id": "FR1.3", "status": "OK", "target": "docs/RELEASING.md" },
+    { "id": "FR1.4", "status": "OK", "target": "README.md" },
+    { "id": "FR1.5", "status": "OK", "target": "SECURITY.md" },
+    { "id": "FR1.6", "status": "OK", "target": "CODE_OF_CONDUCT.md" },
+    { "id": "FR1.7", "status": "OK", "target": ".github/pull_request_template.md" },
+    { "id": "FR1.8", "status": "OK", "target": "NOTICE" },
+    { "id": "FR1.9", "status": "OK", "target": "test/docs.test.ts" },
+    { "id": "FR2.7", "status": "OK", "target": "CONTRIBUTING.md" },
+    { "id": "FR7.1", "status": "OK", "target": ".github/ISSUE_TEMPLATE/feature_idea.md" }
+  ]
+}

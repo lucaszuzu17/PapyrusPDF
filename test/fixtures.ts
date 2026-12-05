@@ -1,4 +1,4 @@
-// Gera os PDFs de teste em test/fixtures: node test/fixtures.ts
+// Makes the test PDFs in test/fixtures: node test/fixtures.ts
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PdfEngine, mupdf } from "../src/engine/core.ts";
@@ -14,7 +14,14 @@ export function sample(pages = 3): Uint8Array {
   const times = new mupdf.Font("Times-Roman");
   for (let p = 0; p < pages; p++) {
     const dev = w.beginPage([0, 0, 595, 842]);
-    const put = (font: mupdf.Font, size: number, x: number, y: number, s: string, c: [number, number, number] = [0.1, 0.1, 0.2]) => {
+    const put = (
+      font: mupdf.Font,
+      size: number,
+      x: number,
+      y: number,
+      s: string,
+      c: [number, number, number] = [0.1, 0.1, 0.2],
+    ) => {
       const t = new mupdf.Text();
       t.showString(font, [size, 0, 0, -size, x, y], s);
       dev.fillText(t, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, c, 1);
@@ -25,7 +32,9 @@ export function sample(pages = 3): Uint8Array {
       "a seleção, o realce e a busca. Ele tem acentuação: ação, coração,",
       "informação, São Paulo e Manaus.",
     ];
-    para.forEach((s, i) => put(times, 13, 72, 140 + i * 17, s));
+    para.forEach((s, i) => {
+      put(times, 13, 72, 140 + i * 17, s);
+    });
     put(helv, 11, 72, 230, "Segundo bloco, em fonte sem serifa, com números: 1.234,56 e 99%.");
     const path = new mupdf.Path();
     path.rect(72, 270, 523, 420);
@@ -45,11 +54,12 @@ export function scanned(): Uint8Array {
   const w = new mupdf.DocumentWriter(buf, "pdf", "");
   const dev = w.beginPage([0, 0, 595, 842]);
   dev.fillImage(new mupdf.Image(png), [595, 0, 0, 842, 0, 0], 1);
-  w.endPage(); w.close();
+  w.endPage();
+  w.close();
   return new Uint8Array(buf.asUint8Array());
 }
 
-/** Formulário AcroForm escrito à mão (campo de texto, caixa de seleção e lista). */
+/** AcroForm form written by hand (text field, check box and list). */
 export function form(): Uint8Array {
   const objs = [
     "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 10 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv 6 0 R /ZaDb 11 0 R >> >> >> >>",
@@ -69,8 +79,14 @@ export function form(): Uint8Array {
   objs.forEach((o, i) => {
     offsets.push(out.length);
     let body = o;
-    if (o.startsWith("STREAM:")) { const s = o.slice(7); body = `<< /Length ${s.length} >>\nstream\n${s}\nendstream`; }
-    if (o.startsWith("STREAM_AP:")) { const s = o.slice(10); body = `<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Resources << /Font << /ZaDb 11 0 R >> >> /Length ${s.length} >>\nstream\n${s}\nendstream`; }
+    if (o.startsWith("STREAM:")) {
+      const s = o.slice(7);
+      body = `<< /Length ${s.length} >>\nstream\n${s}\nendstream`;
+    }
+    if (o.startsWith("STREAM_AP:")) {
+      const s = o.slice(10);
+      body = `<< /Type /XObject /Subtype /Form /BBox [0 0 18 18] /Resources << /Font << /ZaDb 11 0 R >> >> /Length ${s.length} >>\nstream\n${s}\nendstream`;
+    }
     out += `${i + 1} 0 obj\n${body}\nendobj\n`;
   });
   const xref = out.length;
@@ -79,13 +95,13 @@ export function form(): Uint8Array {
   return new TextEncoder().encode(out);
 }
 
-/** Calibri do Windows (null se não estiver instalada): a fonte do documento "com fonte embutida". */
+/** Calibri from Windows (null if not installed): the font of the document "with an embedded font". */
 export const CALIBRI = join(process.env.WINDIR ?? "C:\\Windows", "Fonts", "calibri.ttf");
 
 /**
- * PDF como os do Word: texto em Calibri embutida como subconjunto (prefixo "ABCDEF+" e ToUnicode só
- * com as letras usadas). Letras fora do subconjunto (ex.: "z", "K") obrigam o editor a buscar a
- * fonte no Windows. Devolve null se a Calibri não estiver instalada.
+ * PDF like those from Word: text in Calibri embedded as a subset (prefix "ABCDEF+" and ToUnicode with
+ * only the letters used). Letters outside the subset (e.g. "z", "K") make the editor look for the
+ * font in Windows. Returns null if Calibri is not installed.
  */
 export function embeddedFont(): Uint8Array | null {
   if (!existsSync(CALIBRI)) return null;
@@ -104,33 +120,52 @@ export function embeddedFont(): Uint8Array | null {
     dev.fillText(t, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, [0.1, 0.12, 0.2], 1);
   };
   put(20, 72, 96, title);
-  lines.forEach((s, i) => put(12, 72, 140 + i * 16, s));
-  w.endPage(); w.close();
-  // vira um "subconjunto": prefixo no nome e ToUnicode só com as letras do texto
+  lines.forEach((s, i) => {
+    put(12, 72, 140 + i * 16, s);
+  });
+  w.endPage();
+  w.close();
+  // becomes a "subset": prefix in the name and ToUnicode with only the letters of the text
   const doc = mupdf.Document.openDocument(new Uint8Array(buf.asUint8Array()), "application/pdf").asPDF()!;
   const used = [...new Set(title + lines.join(""))];
-  const map = used.map((ch) => `<${font.encodeCharacter(ch.codePointAt(0)!).toString(16).padStart(4, "0")}> <${ch.charCodeAt(0).toString(16).padStart(4, "0")}>`);
-  const cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def " +
+  const map = used.map(
+    (ch) =>
+      `<${font.encodeCharacter(ch.codePointAt(0)!).toString(16).padStart(4, "0")}> <${ch.charCodeAt(0).toString(16).padStart(4, "0")}>`,
+  );
+  const cmap =
+    "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def " +
     "/CMapName /Adobe-Identity-UCS def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange\n" +
     `${map.length} beginbfchar\n${map.join("\n")}\nendbfchar\nendcmap CMapName currentdict /CMap defineresource pop end end`;
-  doc.findPage(0).get("Resources").get("Font").forEach((ref) => {
-    const f = ref.resolve();
-    if (f.get("Subtype").asName() !== "Type0") return;
-    f.put("BaseFont", doc.newName("ABCDEF+Calibri"));
-    f.get("DescendantFonts").get(0).resolve().put("BaseFont", doc.newName("ABCDEF+Calibri"));
-    f.put("ToUnicode", doc.addStream(cmap, {}));
-  });
+  doc
+    .findPage(0)
+    .get("Resources")
+    .get("Font")
+    .forEach((ref) => {
+      const f = ref.resolve();
+      if (f.get("Subtype").asName() !== "Type0") return;
+      f.put("BaseFont", doc.newName("ABCDEF+Calibri"));
+      f.get("DescendantFonts").get(0).resolve().put("BaseFont", doc.newName("ABCDEF+Calibri"));
+      f.put("ToUnicode", doc.addStream(cmap, {}));
+    });
   const out = doc.saveToBuffer("garbage,compress,objstms");
   return new Uint8Array(out.asUint8Array());
 }
 
 if (import.meta.main) {
-  writeFileSync(join(DIR, "amostra.pdf"), sample(3));
-  writeFileSync(join(DIR, "escaneado.pdf"), scanned());
-  writeFileSync(join(DIR, "formulario.pdf"), form());
+  writeFileSync(join(DIR, "sample.pdf"), sample(3));
+  writeFileSync(join(DIR, "scanned.pdf"), scanned());
+  writeFileSync(join(DIR, "form.pdf"), form());
   const ef = embeddedFont();
-  if (ef) writeFileSync(join(DIR, "fontes.pdf"), ef); else console.log("Calibri não instalada: fontes.pdf não foi gerado");
-  const f = new PdfEngine(); f.open(form());
-  console.log("campos do formulário:", f.fields(0).map((x) => `${x.name}:${x.type}`).join(", "));
-  console.log("fixtures em", DIR);
+  if (ef) writeFileSync(join(DIR, "fonts.pdf"), ef);
+  else console.log("Calibri is not installed: fonts.pdf was not made");
+  const f = new PdfEngine();
+  f.open(form());
+  console.log(
+    "form fields:",
+    f
+      .fields(0)
+      .map((x) => `${x.name}:${x.type}`)
+      .join(", "),
+  );
+  console.log("fixtures in", DIR);
 }

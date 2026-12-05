@@ -97,64 +97,63 @@ Download `PapyrusPDF-Setup-1.0.2.exe` from the [Latest Release](https://github.c
 
 ### Development
 
-**Requirements:** Windows 10 or 11 (64-bit) and **Node.js 24.2+**.
+**Requirements:** Windows 10 or 11 (64-bit), **Node.js 24.2+** and Git.
 
 ```bash
-npm install
-npm start
+npm ci
+npm run dev
 ```
+
+- **[Contributing guide](CONTRIBUTING.md):** set-up, tests, branch and pull request rules, project rules, ideas list.
+- **[Architecture guide](docs/ARCHITECTURE.md):** processes, PDF engine, IPC contract, main flows, security posture.
+- **[Release checklist](docs/RELEASING.md):** building, smoke-testing and publishing the installer, and rollback.
+- **[Security policy](SECURITY.md)** · **[Code of conduct](CODE_OF_CONDUCT.md)** · **[Third-party notices](NOTICE)**
 
 | Command | Description |
 |---|---|
 | `npm run dev` | Start Electron + Vite with hot reload |
+| `npm start` | Build and run the production bundles (`electron-vite preview`) |
 | `npm run typecheck` | TypeScript strict type check (`tsc --noEmit`) |
-| `npm test` | Run all **80 automated unit & integration tests** (engine, fonts, Type 3, scanned OCR editing, annotations, Print helpers, Neural PP-OCRv5 + cleanup, Tesseract, A1 signatures, form builder, Tier 1/2 features, i18n) |
+| `npm run lint` | Style check with Biome; a warning fails it |
+| `npm run format` | Format the code with Biome |
+| `npm run format:check` | Check the formatting without changing files |
+| `npm test` | Run the automated unit & integration tests (`node:test`) |
+| `npm run test:coverage` | Run the same tests with a line coverage report |
 | `npm run build` | Build Electron `main`, `preload`, and `renderer` bundles |
+| `npm run e2e` | Build the test build and run the end-to-end UI scenarios with real mouse/keyboard input |
+| `npm run fixtures` | Recreate the sample PDFs the E2E scenarios use |
+| `npm run build:e2e` | Build the test build (the same source plus the E2E hook) into `out-test/` |
 | `npm run dist` | Package Windows x64 NSIS installer (`dist\PapyrusPDF-Setup-<version>.exe`) |
-| `npm run e2e` | Run end-to-end UI scenarios with real mouse/keyboard input |
-| `npm run e2e:dist` | Run E2E scenarios against `dist\win-unpacked` |
+| `npm run dist:e2e` | Package the test build into `dist-test\win-unpacked` (never published) |
+| `npm run e2e:dist` | Run E2E scenarios against the packaged test build in `dist-test\win-unpacked` |
 | `npm run icon` | Regenerate pure-vector icons (`build/icon.ico`, `build/file.ico`, `build/icon.png`) |
 
 ### Architecture
 
 ```text
-build/make-icon.ts      MuPDF pure-vector icon generator (Monogram P + PDF side-tag file icon)
+src/main/               Electron main process: window, files, printing, HTML/Markdown to PDF, crash recovery,
+                        and the worker thread that holds one PdfEngine per open tab
+src/preload/            Bridge between the window and the main process (sandboxed window, window.papyrus)
+src/renderer/src/       React 19 UI: title bar, ribbon, viewer, side panel, dialogs, print preview and their state
+src/engine/             UI-free PDF engine (MuPDF + ONNX Runtime + Tesseract + node-forge): the PdfEngine front door
+                        and its helpers for OCR, digital signatures, fonts, forms, redaction, comparison and export
+src/engine/topics/      What each engine action does, one file for each subject
+src/shared/             Code both sides use: translations, allowed engine actions, print layout math, saved names
+src/shared/i18n/        The interface texts in Portuguese, English and Spanish
 models/ocr/             Bundled Apache-2.0 PaddleOCR ONNX models (19.4 MB, 100% offline)
-  det.onnx                PP-OCRv4 mobile DBNet++ text detector
-  rec_latin.onnx          PP-OCRv5 Latin SVTR recognizer (32 languages)
-  dict_latin.txt          Latin character dictionary
-  doc_ori.onnx            PP-LCNet 0°/90°/180°/270° document orientation classifier
-src/shared/
-  i18n.ts                 Typed offline translations (en, pt, es) + OS locale resolver
-  print-types.ts          Print job options, range parser, scale/poster/N-up/booklet math
-src/engine/             UI-free PDF engine (MuPDF + ONNX Runtime + Tesseract + node-forge)
-  core.ts                 PdfEngine: render, text editing, scanned cover patch, annotations, OCR, print, undo-across-saves
-  ocr-paddle.ts           PaddleOCR PP-OCRv4/v5 ONNX inference + word-level CTC boxes
-  ocr-prep.ts             Local shadow removal, adaptive contrast, 90°/180°/270° rotation, ±6° deskew
-  ocr-node.ts             Unified OCR router (Neural PP-OCRv5 default + Tesseract Best/Fast)
-  sign.ts                 Offline PKCS#7/CMS digital signatures (.pfx/.p12) & verification
-  forms.ts                Interactive AcroForm builder & automatic field detector
-  tier1.ts                Smart PII/LGPD redaction, comments summary export, auto-bookmarks
-  fonts.ts / fontname.ts  Embedded PDF font reuse, ToUnicode parsing, Windows font fallback
-  type3.ts                Type 3 vector font /FontBBox repair & glyph-OCR recovery
-  docx.ts / tables.ts     Word (.docx) & CSV table exporters
-  compare.ts              Side-by-side text + visual pixel-diff PDF comparison
-  watermarks.ts           Watermark detection & removal (Acrobat, Foxit, Word, PapyrusPDF)
-src/main/               Electron main process
-  index.ts                Frameless hidden-titlebar window, IPC, Print engine, HTML/MD→PDF, auto-recovery, recents
-  engine-worker.ts        Dedicated worker thread (one PdfEngine instance per open tab)
-  markdown.ts             Offline Markdown-to-HTML renderer
-  system-fonts.ts         Windows system font lookup
-src/preload/            contextIsolation bridge (window.papiro)
-src/renderer/src/       React 19 UI (TitleBar, Ribbon, FileBackstage, PrintDialog, Viewer, PageView, Sidebar, Organizer, Dialogs, BrandMark, TTS, state)
-test/                   80 automated Node tests + live Electron E2E suite
+build/                  Icons, the vector icon generator, and the check that keeps the E2E hook out of the installer
+test/                   Automated Node tests and the sample PDF generator
+test/e2e/               Scenarios of the live Electron E2E suite
+docs/                   Architecture and release guides, screenshots
 ```
+
+The [architecture guide](docs/ARCHITECTURE.md) explains how these parts work together.
 
 ### Known Limitations
 
 - **Single font style per edited paragraph:** Rewriting a paragraph applies its predominant font style across that block.
 - **Word export:** Focuses on editable paragraphs, formatting, and images rather than a fixed-layout clone; run OCR first on scanned PDFs.
-- **Offline signature verification:** Validates SHA-256 `ByteRange` integrity, PKCS#7 cryptography, and certificate dates locally without online OCSP/CRL checks (to preserve 100% offline privacy).
+- **Offline signature verification:** Validates SHA-256 `ByteRange` integrity and PKCS#7 cryptography locally. The certificate's dates are shown but not checked, and its chain and revocation (OCSP/CRL) are not verified (to preserve 100% offline privacy).
 - **Platform:** Built and packaged for Windows 10/11 (x64).
 
 ### License & Credits
@@ -218,29 +217,66 @@ Baixe o instalador `PapyrusPDF-Setup-1.0.2.exe` na página de [Releases](https:/
 
 ### Desenvolvimento
 
-**Requisitos:** Windows 10 ou 11 (64 bits) e **Node.js 24.2+**.
+**Requisitos:** Windows 10 ou 11 (64 bits), **Node.js 24.2+** e Git.
 
 ```bash
-npm install
-npm start
+npm ci
+npm run dev
 ```
+
+- **[Guia de contribuição](CONTRIBUTING.pt-BR.md):** instalação, testes, regras de branch e pull request, regras do projeto, lista de ideias.
+- **[Guia de arquitetura](docs/ARCHITECTURE.pt-BR.md):** processos, motor de PDF, contrato de IPC, fluxos principais, postura de segurança.
+- **[Checklist de publicação](docs/RELEASING.pt-BR.md):** gerar, testar e publicar o instalador, e como voltar atrás.
+- **[Política de segurança](SECURITY.pt-BR.md)** · **[Código de conduta](CODE_OF_CONDUCT.pt-BR.md)** · **[Avisos de terceiros](NOTICE)**
 
 | Comando | Descrição |
 |---|---|
 | `npm run dev` | Inicia o Electron + Vite com recarregamento automático |
+| `npm start` | Compila e executa os pacotes de produção (`electron-vite preview`) |
 | `npm run typecheck` | Checagem estrita de tipos TypeScript (`tsc --noEmit`) |
-| `npm test` | Executa todos os **80 testes automatizados** (motor PDF, fontes, Type 3, edição pós-OCR, anotações, impressão, OCR Neural PP-OCRv5, Tesseract, assinatura A1, formulários, recursos Tier 1/2 e i18n) |
+| `npm run lint` | Verificação de estilo com o Biome; um aviso já faz falhar |
+| `npm run format` | Formata o código com o Biome |
+| `npm run format:check` | Verifica a formatação sem alterar arquivos |
+| `npm test` | Executa os testes automatizados unitários e de integração (`node:test`) |
+| `npm run test:coverage` | Executa os mesmos testes com relatório de cobertura de linhas |
 | `npm run build` | Compila os pacotes `main`, `preload` e `renderer` |
+| `npm run e2e` | Compila o build de teste e executa os testes de ponta a ponta com mouse e teclado reais |
+| `npm run fixtures` | Recria os PDFs de exemplo usados pelos testes E2E |
+| `npm run build:e2e` | Compila o build de teste (o mesmo código mais o gancho dos testes E2E) em `out-test/` |
 | `npm run dist` | Gera o instalador NSIS Windows x64 (`dist\PapyrusPDF-Setup-<versao>.exe`) |
-| `npm run e2e` | Executa testes de ponta a ponta com mouse e teclado reais |
-| `npm run e2e:dist` | Executa testes E2E no aplicativo empacotado (`dist\win-unpacked`) |
+| `npm run dist:e2e` | Empacota o build de teste em `dist-test\win-unpacked` (nunca é publicado) |
+| `npm run e2e:dist` | Executa os testes E2E no build de teste empacotado em `dist-test\win-unpacked` |
 | `npm run icon` | Regera os ícones vetoriais (`build/icon.ico`, `build/file.ico`, `build/icon.png`) |
+
+### Arquitetura
+
+```text
+src/main/               Processo principal do Electron: janela, arquivos, impressão, HTML/Markdown para PDF,
+                        recuperação após falha e a thread do worker, com um PdfEngine por aba aberta
+src/preload/            Ponte entre a janela e o processo principal (janela em sandbox, window.papyrus)
+src/renderer/src/       Interface React 19: barra de título, faixa de opções, visualizador, painel lateral, diálogos,
+                        prévia de impressão e o estado de tudo isso
+src/engine/             Motor de PDF sem interface (MuPDF + ONNX Runtime + Tesseract + node-forge): a porta de entrada
+                        PdfEngine e os auxiliares de OCR, assinatura digital, fontes, formulários, redação,
+                        comparação e exportação
+src/engine/topics/      O que cada ação do motor faz, um arquivo por assunto
+src/shared/             Código usado pelos dois lados: traduções, ações permitidas do motor, cálculos do layout de
+                        impressão, nomes gravados
+src/shared/i18n/        Os textos da interface em português, inglês e espanhol
+models/ocr/             Modelos PaddleOCR em ONNX, licença Apache-2.0, embarcados (19,4 MB, 100% offline)
+build/                  Ícones, o gerador de ícones vetoriais e a checagem que mantém o gancho E2E fora do instalador
+test/                   Testes automatizados em Node e o gerador dos PDFs de exemplo
+test/e2e/               Cenários dos testes E2E, rodados no Electron de verdade
+docs/                   Guias de arquitetura e de publicação, capturas de tela
+```
+
+O [guia de arquitetura](docs/ARCHITECTURE.pt-BR.md) explica como essas partes trabalham juntas.
 
 ### Limitações Conhecidas
 
 - **Estilo único por parágrafo editado:** ao reescrever um parágrafo existente, o bloco adota o estilo predominante daquele trecho.
 - **Exportação para Word (`.docx`):** prioriza texto e parágrafos editáveis com imagens em vez de layout fixo idêntico pixel a pixel; em PDFs escaneados, rode o OCR antes.
-- **Verificação de assinatura offline:** valida integridade criptográfica (`ByteRange` SHA-256), assinatura PKCS#7 e validade do certificado localmente, sem consulta online OCSP/CRL (para manter o programa 100% offline).
+- **Verificação de assinatura offline:** valida localmente a integridade criptográfica (`ByteRange` SHA-256) e a assinatura PKCS#7. As datas do certificado são mostradas, mas não conferidas, e a cadeia e a revogação (OCSP/CRL) não são verificadas (para manter o programa 100% offline).
 - **Plataforma:** empacotado exclusivamente para Windows 10/11 (64 bits).
 
 ### Licença

@@ -1,4 +1,4 @@
-// Leitura em voz alta (TTS) 100% offline usando as vozes locais do Windows (Web Speech API).
+// Read aloud (TTS) 100% offline using the local Windows voices (Web Speech API).
 import { localeTag, type UiLang } from "../../shared/i18n.ts";
 import { engine } from "./api.ts";
 
@@ -23,7 +23,9 @@ class OfflineTts {
   subscribe(fn: (s: TtsState) => void): () => void {
     this.listeners.add(fn);
     fn(this.snapshot());
-    return () => { this.listeners.delete(fn); };
+    return () => {
+      this.listeners.delete(fn);
+    };
   }
 
   snapshot(): TtsState {
@@ -43,22 +45,27 @@ class OfflineTts {
     const tag = localeTag(this.lang).replace("-", "[-_]");
     const exact = new RegExp(`^${tag}`, "i");
     const prefix = new RegExp(`^${this.lang}\\b`, "i");
-    return pool.find((v) => exact.test(v.lang))
-      ?? pool.find((v) => prefix.test(v.lang))
-      ?? pool[0]
-      ?? null;
+    return pool.find((v) => exact.test(v.lang)) ?? pool.find((v) => prefix.test(v.lang)) ?? pool[0] ?? null;
   }
 
   setRate(rate: number): void {
     this.rate = Math.max(0.6, Math.min(2, rate));
     this.emit();
     if (this.active && !this.paused) {
-      const p = this.page, total = this.pageCount, cb = this.onPageChange, lang = this.lang;
+      const p = this.page,
+        total = this.pageCount,
+        cb = this.onPageChange,
+        lang = this.lang;
       this.start(p, total, cb, lang);
     }
   }
 
-  async start(startPage: number, pageCount: number, onPageChange: ((p: number) => void) | null, lang: UiLang = "pt"): Promise<boolean> {
+  async start(
+    startPage: number,
+    pageCount: number,
+    onPageChange: ((p: number) => void) | null,
+    lang: UiLang = "pt",
+  ): Promise<boolean> {
     if (typeof speechSynthesis === "undefined") return false;
     this.stop();
     const id = ++this.runId;
@@ -75,7 +82,10 @@ class OfflineTts {
 
   private async readPage(p: number, id: number): Promise<void> {
     if (id !== this.runId || !this.active) return;
-    if (p >= this.pageCount) { this.stop(); return; }
+    if (p >= this.pageCount) {
+      this.stop();
+      return;
+    }
     this.page = p;
     this.onPageChange?.(p);
     this.emit();
@@ -83,19 +93,23 @@ class OfflineTts {
     let text = "";
     try {
       const blocks = await engine.pageText(p);
-      text = blocks.map((b) => b.lines.map((l) => l.text.trim()).join(" ")).join(". ").replace(/\s+/g, " ").trim();
+      text = blocks
+        .map((b) => b.lines.map((l) => l.text.trim()).join(" "))
+        .join(". ")
+        .replace(/\s+/g, " ")
+        .trim();
     } catch {
       this.stop();
       return;
     }
     if (id !== this.runId || !this.active) return;
     if (!text) {
-      // Página sem texto: avança para a próxima automaticamente
+      // Page with no text: goes on to the next one automatically
       this.readPage(p + 1, id);
       return;
     }
 
-    // Divide em blocos de ~600 caracteres para evitar travamento da SpeechSynthesis em páginas longas
+    // Splits into blocks of ~600 characters so that SpeechSynthesis does not freeze on long pages
     const chunks = splitSentences(text, 600);
     const voice = this.pickLocalVoice();
 
@@ -110,7 +124,9 @@ class OfflineTts {
       if (voice) utt.voice = voice;
       utt.rate = this.rate;
       utt.onend = () => speakChunk(idx + 1);
-      utt.onerror = () => { if (id === this.runId) this.stop(); };
+      utt.onerror = () => {
+        if (id === this.runId) this.stop();
+      };
       speechSynthesis.speak(utt);
     };
     speakChunk(0);
@@ -144,8 +160,11 @@ function splitSentences(text: string, maxLen: number): string[] {
   for (const p of parts) {
     if (!p) continue;
     if (!cur) cur = p;
-    else if (cur.length + 1 + p.length <= maxLen) cur += " " + p;
-    else { out.push(cur); cur = p; }
+    else if (cur.length + 1 + p.length <= maxLen) cur += ` ${p}`;
+    else {
+      out.push(cur);
+      cur = p;
+    }
   }
   if (cur) out.push(cur);
   return out;

@@ -1,20 +1,21 @@
-// OCR offline no Node: PaddleOCR neural (PP-OCRv4/v5 ONNX + auto-orientação) como padrão,
-// com Tesseract 4.0 (best / fast) empacotado como alternativa e fallback.
+// Offline OCR in Node: neural PaddleOCR (PP-OCRv4/v5 ONNX + auto-orientation) as the default,
+// with the bundled Tesseract 4.0 (best / fast) as the alternative and fallback.
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { createWorker, type Worker } from "tesseract.js";
+import { translate, type UiLang } from "../shared/i18n.ts";
 import type { OcrWord, Recognizer } from "./core.ts";
 import { createPaddleEngine, isPaddleAvailable } from "./ocr-paddle.ts";
 
 const req = createRequire(import.meta.url);
 
-/** Idiomas de OCR que acompanham o programa (código do Tesseract → nome). */
-export const OCR_LANGUAGES = { por: "Português", eng: "Inglês", spa: "Espanhol" } as const;
+/** OCR languages that come with the program (Tesseract code → name). */
+export const OCR_LANGUAGES = { por: "Portuguese", eng: "English", spa: "Spanish" } as const;
 export type OcrLang = keyof typeof OCR_LANGUAGES;
 export type OcrQuality = "neural" | "best" | "fast";
 
-/** Arquivo do modelo de um idioma dentro do pacote @tesseract.js-data/<idioma>. */
+/** Model file of a language inside the package @tesseract.js-data/<language>. */
 export function modelPath(lang: OcrLang, quality: "best" | "fast" = "best"): string {
   const pkgDir = dirname(req.resolve(`@tesseract.js-data/${lang}/package.json`));
   const best = join(pkgDir, "4.0.0_best_int", `${lang}.traineddata.gz`);
@@ -22,11 +23,16 @@ export function modelPath(lang: OcrLang, quality: "best" | "fast" = "best"): str
   return join(pkgDir, "4.0.0", `${lang}.traineddata.gz`);
 }
 
-/** "por+eng" → ["por", "eng"], recusando idiomas que não vêm com o programa. */
-export function parseLangs(langs: string): OcrLang[] {
-  const list = langs.split("+").map((s) => s.trim()).filter(Boolean);
-  if (!list.length) throw new Error("Nenhum idioma de OCR escolhido.");
-  for (const l of list) if (!(l in OCR_LANGUAGES)) throw new Error(`Idioma de OCR não disponível: ${l}`);
+/** "por+eng" → ["por", "eng"], refusing languages that do not come with the program. */
+export function parseLangs(langs: string, uiLang: UiLang = "pt"): OcrLang[] {
+  const list = langs
+    .split("+")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!list.length) throw new Error(translate(uiLang, "engine.ocrNoLanguage"));
+  for (const lang of list) {
+    if (!(lang in OCR_LANGUAGES)) throw new Error(translate(uiLang, "engine.ocrUnknownLanguage", { lang }));
+  }
   return list as OcrLang[];
 }
 
@@ -34,23 +40,21 @@ export async function createRecognizer(
   cachePath: string,
   langs = "por",
   quality: OcrQuality = "neural",
+  uiLang: UiLang = "pt",
 ): Promise<{ recognize: Recognizer; engineKind: "paddle" | "tesseract"; dispose: () => Promise<void> }> {
-  const list = parseLangs(langs);
+  const list = parseLangs(langs, uiLang);
 
-  // Modo padrão "neural": PaddleOCR PP-OCRv4 Det + PP-OCRv5 Latin Rec (PT/EN/ES simultâneo) + DocOri 0°/90°/180°/270°
+  // Default "neural" mode: PaddleOCR PP-OCRv4 Det + PP-OCRv5 Latin Rec (PT/EN/ES at once) + DocOri 0°/90°/180°/270°
   if (quality === "neural" && isPaddleAvailable()) {
-    const paddle = await createPaddleEngine();
-    const recognize: Recognizer = Object.assign(
-      (png: Uint8Array) => paddle.recognize(png),
-      {
-        recognizeRgb: paddle.recognizeRgb,
-        detectOrientation: paddle.detectOrientation,
-      },
-    );
+    const paddle = await createPaddleEngine(undefined, uiLang);
+    const recognize: Recognizer = Object.assign((png: Uint8Array) => paddle.recognize(png), {
+      recognizeRgb: paddle.recognizeRgb,
+      detectOrientation: paddle.detectOrientation,
+    });
     return { recognize, engineKind: "paddle", dispose: paddle.dispose };
   }
 
-  // Tesseract ("best" ou "fast", ou fallback automático se os arquivos ONNX não estiverem presentes)
+  // Tesseract ("best" or "fast", or the automatic fallback if the ONNX files are missing)
   const tessQuality: "best" | "fast" = quality === "fast" ? "fast" : "best";
   const dir = join(cachePath, tessQuality);
   mkdirSync(dir, { recursive: true });
@@ -93,5 +97,11 @@ export async function createRecognizer(
     }
     return words;
   };
-  return { recognize, engineKind: "tesseract", dispose: async () => { await worker.terminate(); } };
+  return {
+    recognize,
+    engineKind: "tesseract",
+    dispose: async () => {
+      await worker.terminate();
+    },
+  };
 }

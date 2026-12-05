@@ -1,7 +1,7 @@
-// Testes dos recursos Tier 1 (100% offline):
-// redação inteligente (LGPD + overlay), auditoria de espaço + otimizador avançado,
-// numeração Bates, rótulos de página (/PageLabels), resumo de comentários (MD/CSV/PDF),
-// anexos embutidos, camadas (OCG), links e geração automática de marcadores.
+// Tests of the Tier 1 features (100% offline):
+// smart redaction (LGPD + overlay), space audit + advanced optimiser,
+// Bates numbering, page labels (/PageLabels), comment summary (MD/CSV/PDF),
+// embedded attachments, layers (OCG), links and automatic creation of bookmarks.
 // node --test test/tier1.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -9,9 +9,15 @@ import { PdfEngine, mupdf } from "../src/engine/core.ts";
 import { findSystemFont } from "../src/main/system-fonts.ts";
 import { sample } from "./fixtures.ts";
 
-const allText = (e: PdfEngine, p = 0) => e.pageText(p).flatMap((b) => b.lines.map((l) => l.text)).join("\n");
+const allText = (e: PdfEngine, p = 0) =>
+  e
+    .pageText(p)
+    .flatMap((b) => b.lines.map((l) => l.text))
+    .join("\n");
 
-function makeTextPdf(pages: { lines: { text: string; size?: number; bold?: boolean; x?: number; y?: number }[] }[]): Uint8Array {
+function makeTextPdf(
+  pages: { lines: { text: string; size?: number; bold?: boolean; x?: number; y?: number }[] }[],
+): Uint8Array {
   const buf = new mupdf.Buffer();
   const w = new mupdf.DocumentWriter(buf, "pdf", "");
   const fReg = new mupdf.Font("Helvetica");
@@ -34,24 +40,26 @@ function makeTextPdf(pages: { lines: { text: string; size?: number; bold?: boole
   return new Uint8Array(buf.asUint8Array());
 }
 
-test("redação inteligente LGPD detecta CPF/CNPJ/e-mail válidos, ignora inválidos e aplica texto sobre a tarja", () => {
-  // CPF válido: 529.982.247-25 · CPF inválido: 123.456.789-00 · CNPJ válido: 11.222.333/0001-81
-  const pdf = makeTextPdf([{
-    lines: [
-      { text: "Cliente: Maria Silva" },
-      { text: "CPF valido: 529.982.247-25 e invalido: 123.456.789-00" },
-      { text: "CNPJ: 11.222.333/0001-81" },
-      { text: "Contato: maria.silva@exemplo.com.br" },
-      { text: "CEP: 01310-100" },
-    ],
-  }]);
+test("smart LGPD redaction finds valid CPF/CNPJ/e-mail, ignores invalid ones and writes text over the bar", () => {
+  // Valid CPF: 529.982.247-25 · Invalid CPF: 123.456.789-00 · Valid CNPJ: 11.222.333/0001-81
+  const pdf = makeTextPdf([
+    {
+      lines: [
+        { text: "Cliente: Maria Silva" },
+        { text: "CPF valido: 529.982.247-25 e invalido: 123.456.789-00" },
+        { text: "CNPJ: 11.222.333/0001-81" },
+        { text: "Contato: maria.silva@exemplo.com.br" },
+        { text: "CEP: 01310-100" },
+      ],
+    },
+  ]);
   const e = new PdfEngine({ fonts: findSystemFont });
   e.open(pdf);
   const res = e.redactByPatterns({
     patterns: ["cpf", "cnpj", "email", "cep"],
     overlayText: "LGPD",
   });
-  assert.equal(res.marked, 4, `esperava 4 ocorrências válidas, veio ${res.marked}`);
+  assert.equal(res.marked, 4, `expected 4 valid matches, got ${res.marked}`);
   assert.equal(res.byLabel.CPF, 1);
   assert.equal(res.byLabel.CNPJ, 1);
   assert.equal(res.byLabel["E-mail"], 1);
@@ -60,18 +68,18 @@ test("redação inteligente LGPD detecta CPF/CNPJ/e-mail válidos, ignora invál
   const applied = e.applyAllRedactions();
   assert.equal(applied.pages, 1);
   const txt = allText(e, 0);
-  assert.doesNotMatch(txt, /529\.982\.247-25/, "CPF removido de verdade");
-  assert.doesNotMatch(txt, /11\.222\.333\/0001-81/, "CNPJ removido de verdade");
-  assert.doesNotMatch(txt, /maria\.silva@exemplo\.com\.br/, "e-mail removido de verdade");
-  assert.doesNotMatch(txt, /01310-100/, "CEP removido de verdade");
-  assert.match(txt, /123\.456\.789-00/, "número com dígitos inválidos não foi falso positivo");
-  assert.match(txt, /LGPD/, "texto de sobreposição gravado sobre a tarja");
+  assert.doesNotMatch(txt, /529\.982\.247-25/, "CPF really removed");
+  assert.doesNotMatch(txt, /11\.222\.333\/0001-81/, "CNPJ really removed");
+  assert.doesNotMatch(txt, /maria\.silva@exemplo\.com\.br/, "e-mail really removed");
+  assert.doesNotMatch(txt, /01310-100/, "CEP really removed");
+  assert.match(txt, /123\.456\.789-00/, "a number with invalid digits was not a false positive");
+  assert.match(txt, /LGPD/, "overlay text written over the bar");
 
   e.undo();
-  assert.match(allText(e, 0), /529\.982\.247-25/, "Ctrl+Z desfaz aplicação da redação");
+  assert.match(allText(e, 0), /529\.982\.247-25/, "Ctrl+Z undoes the redaction");
 });
 
-test("auditoria de espaço e otimizador avançado (deduplicação, metadados, anexos, JavaScript)", () => {
+test("space audit and advanced optimiser (deduplication, metadata, attachments, JavaScript)", () => {
   const e = new PdfEngine();
   e.open(sample(2));
   e.addAttachment("dados.txt", new TextEncoder().encode("conteudo secreto ".repeat(200)), "text/plain");
@@ -79,10 +87,10 @@ test("auditoria de espaço e otimizador avançado (deduplicação, metadados, an
   assert.ok(audit.totalBytes > 0);
   assert.equal(audit.attachmentCount, 1);
   assert.ok(audit.attachments > 0);
-  assert.equal(e.info().canUndo, true, "auditSpace não apaga histórico de desfazer");
+  assert.equal(e.info().canUndo, true, "auditSpace does not erase the undo history");
 
   const opt = e.exportOptimized({
-    level: "media",
+    level: "medium",
     subsetFonts: true,
     deduplicate: true,
     stripMetadata: true,
@@ -90,14 +98,17 @@ test("auditoria de espaço e otimizador avançado (deduplicação, metadados, an
     stripThumbnails: true,
     stripJavaScript: true,
   });
-  assert.ok(opt.after < opt.before, `esperava reduzir após remover anexo, antes=${opt.before} depois=${opt.after}`);
+  assert.ok(
+    opt.after < opt.before,
+    `expected a smaller file after removing the attachment, before=${opt.before} after=${opt.after}`,
+  );
   const e2 = new PdfEngine();
   e2.open(opt.bytes);
-  assert.equal(e2.attachments().length, 0, "anexos removidos na cópia otimizada");
-  assert.equal(e.attachments().length, 1, "documento aberto não foi alterado");
+  assert.equal(e2.attachments().length, 0, "attachments removed in the optimised copy");
+  assert.equal(e.attachments().length, 1, "the open document was not changed");
 });
 
-test("numeração Bates sequencial e rótulos de página (/PageLabels)", () => {
+test("sequential Bates numbering and page labels (/PageLabels)", () => {
   const e = new PdfEngine({ fonts: findSystemFont });
   e.open(sample(3));
   const b = e.addBatesNumbering({ prefix: "PROC-", startNumber: 42, digits: 6, suffix: "/26", pos: "br" });
@@ -121,17 +132,20 @@ test("numeração Bates sequencial e rótulos de página (/PageLabels)", () => {
   assert.equal(cleared.pages[1].label, "2");
 });
 
-test("resumo de comentários extrai trecho realçado e exporta em Markdown, CSV e PDF", () => {
+test("the comment summary extracts the highlighted text and exports to Markdown, CSV and PDF", () => {
   const e = new PdfEngine();
   e.open(sample(2));
   const hit = e.search("Manaus")[0];
-  assert.ok(hit, "achou Manaus no documento de amostra");
+  assert.ok(hit, "found Manaus in the sample document");
   e.addAnnotation(0, { kind: "Highlight", quads: hit.quads, color: [1, 0.9, 0] }, "Lucas");
   e.addAnnotation(0, { kind: "Text", at: [100, 120], contents: "Conferir endereço da filial" }, "Lucas");
 
   const sum = e.commentsSummary();
   assert.equal(sum.length, 2);
-  assert.ok(sum.some((s) => s.kind === "Highlight" && s.quote.includes("Manaus")), "trecho destacado capturado");
+  assert.ok(
+    sum.some((s) => s.kind === "Highlight" && s.quote.includes("Manaus")),
+    "highlighted text captured",
+  );
   assert.ok(sum.some((s) => s.kind === "Text" && s.contents.includes("Conferir endereço")));
 
   const md = new TextDecoder().decode(e.exportCommentsSummary("md"));
@@ -151,7 +165,7 @@ test("resumo de comentários extrai trecho realçado e exporta em Markdown, CSV 
   assert.match(allText(eSum, 0), /Conferir endereço/);
 });
 
-test("anexos embutidos: anexar, listar, extrair, persistir e remover", () => {
+test("embedded attachments: attach, list, extract, persist and remove", () => {
   const e = new PdfEngine();
   e.open(sample(1));
   assert.equal(e.attachments().length, 0);
@@ -163,7 +177,7 @@ test("anexos embutidos: anexar, listar, extrair, persistir e remover", () => {
   assert.equal(list[0].size, payload.length);
   assert.equal(new TextDecoder().decode(e.getAttachmentData(list[0].key)), "XML da nota fiscal de teste");
 
-  // Persiste após salvar e reabrir
+  // Persists after saving and reopening
   const e2 = new PdfEngine();
   e2.open(e.save());
   assert.equal(e2.attachments().length, 1);
@@ -173,15 +187,17 @@ test("anexos embutidos: anexar, listar, extrair, persistir e remover", () => {
   assert.equal(e2.attachments().length, 0);
 });
 
-test("camadas (OCG): listar e alternar visibilidade afeta a renderização", () => {
+test("layers (OCG): listing and switching visibility affects the rendering", () => {
   const doc = new mupdf.PDFDocument();
   const ocg = doc.newDictionary();
   ocg.put("Type", doc.newName("OCG"));
   ocg.put("Name", doc.newString("Desenho Vermelho"));
   const ocgRef = doc.addObject(ocg);
 
-  const ocgs = doc.newArray(); ocgs.push(ocgRef);
-  const onArr = doc.newArray(); onArr.push(ocgRef);
+  const ocgs = doc.newArray();
+  ocgs.push(ocgRef);
+  const onArr = doc.newArray();
+  onArr.push(ocgRef);
   const dDict = doc.newDictionary();
   dDict.put("BaseState", doc.newName("ON"));
   dDict.put("ON", onArr);
@@ -191,8 +207,10 @@ test("camadas (OCG): listar e alternar visibilidade afeta a renderização", () 
   ocProps.put("D", dDict);
   doc.getTrailer().get("Root").resolve().put("OCProperties", ocProps);
 
-  const props = doc.newDictionary(); props.put("L0", ocgRef);
-  const res = doc.newDictionary(); res.put("Properties", props);
+  const props = doc.newDictionary();
+  props.put("L0", ocgRef);
+  const res = doc.newDictionary();
+  res.put("Properties", props);
   doc.insertPage(-1, doc.addPage([0, 0, 200, 200], 0, res, "/OC /L0 BDC 1 0 0 rg 20 20 160 160 re f EMC"));
   const bytes = new Uint8Array(doc.saveToBuffer("compress").asUint8Array());
   doc.destroy();
@@ -206,15 +224,15 @@ test("camadas (OCG): listar e alternar visibilidade afeta a renderização", () 
 
   const pxOn = e.render(0, 1);
   const mid = (100 * pxOn.width + 100) * 4;
-  assert.ok(pxOn.rgba[mid] > 200 && pxOn.rgba[mid + 1] < 50, "camada visível desenha vermelho");
+  assert.ok(pxOn.rgba[mid] > 200 && pxOn.rgba[mid + 1] < 50, "a visible layer draws red");
 
   const updated = e.setLayerVisibility(0, false);
   assert.equal(updated[0].visible, false);
   const pxOff = e.render(0, 1);
-  assert.ok(pxOff.rgba[mid] > 240 && pxOff.rgba[mid + 1] > 240, "camada oculta some na renderização");
+  assert.ok(pxOff.rgba[mid] > 240 && pxOff.rgba[mid + 1] > 240, "a hidden layer vanishes from the rendering");
 });
 
-test("links (interno e externo) e geração automática de marcadores por títulos", () => {
+test("links (internal and external) and automatic creation of bookmarks from headings", () => {
   const pdf = makeTextPdf([
     {
       lines: [
@@ -235,21 +253,27 @@ test("links (interno e externo) e geração automática de marcadores por títul
   const e = new PdfEngine();
   e.open(pdf);
 
-  // Links interno e externo
+  // Internal and external links
   e.addLink(0, [60, 60, 240, 90], { page: 1 });
   e.addLink(0, [60, 100, 240, 120], { uri: "https://example.org" });
   const links = e.links(0);
   assert.equal(links.length, 2);
-  assert.ok(links.some((l) => !l.isExternal && l.targetPage === 1), "link interno aponta para página 2");
-  assert.ok(links.some((l) => l.isExternal && l.uri === "https://example.org"), "link externo preservado");
+  assert.ok(
+    links.some((l) => !l.isExternal && l.targetPage === 1),
+    "the internal link points to page 2",
+  );
+  assert.ok(
+    links.some((l) => l.isExternal && l.uri === "https://example.org"),
+    "external link preserved",
+  );
 
   e.deleteLink(0, 1);
   assert.equal(e.links(0).length, 1);
 
-  // Geração automática de marcadores
+  // Automatic creation of bookmarks
   const auto = e.autoOutline();
   assert.equal(auto.count, 3);
-  assert.equal(auto.info.outline.length, 2, "dois títulos principais H1");
+  assert.equal(auto.info.outline.length, 2, "two main H1 headings");
   assert.equal(auto.info.outline[0].title, "1. Introdução ao Projeto");
   assert.equal(auto.info.outline[0].children[0].title, "1.1 Escopo Técnico");
   assert.equal(auto.info.outline[1].title, "2. Conclusão e Próximos Passos");

@@ -1,0 +1,118 @@
+:root {
+  /* Palette of official icon #2 (Folded P Monogram): charcoal #1E242B, cream #F6ECDC, gold #D4A24C, crimson #C93B2B */
+  --bg: #f6f4ef;
+  --panel: #ffffff;
+  --rail: #f2eee6;
+  --line: #e2dcd0;
+  --text: #1e242b;
+  --muted: #5f6873;
+  --accent: #c93b2b;
+  --accent-hover: #ae2f21;
+  --accent-soft: #fae9e6;
+  --accent-ink: #ffffff;
+  --gold: #d4a24c;
+  --gold-soft: #f6ecdc;
+  --brand-dark: #1e242b;
+  --brand-edge: #3b4554;
+  --desk: #d8dce1;
+  --hit: rgba(212, 162, 76, 0.42);
+  --hit-active: rgba(201, 59, 43, 0.5);
+  --sel: rgba(40, 110, 230, 0.26);
+  --shadow: 0 1px 3px rgba(18, 24, 32, 0.14), 0 8px 24px rgba(18, 24, 32, 0.12);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #181d23;
+  --panel: #1e242b;
+  --rail: #151a20;
+  --line: #303945;
+  --text: #f3ece0;
+  --muted: #9aa4b0;
+  --accent: #de4c3b;
+  --accent-hover: #c93b2b;
+  --accent-soft: rgba(201, 59, 43, 0.22);
+  --accent-ink: #ffffff;
+  --gold: #d4a24c;
+  --gold-soft: rgba(212, 162, 76, 0.18);
+  --brand-dark: #14191f;
+  --brand-edge: #3b4554;
+  --desk: #11151a;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #181d23;
+    --panel: #1e242b;
+    --rail: #151a20;
+    --line: #303945;
+    --text: #f3ece0;
+    --muted: #9aa4b0;
+    --accent: #de4c3b;
+    --accent-hover: #c93b2b;
+    --accent-soft: rgba(201, 59, 43, 0.22);
+    --accent-ink: #ffffff;
+    --gold: #d4a24c;
+    --gold-soft: rgba(212, 162, 76, 0.18);
+    --brand-dark: #14191f;
+    --brand-edge: #3b4554;
+    --desk: #11151a;
+    color-scheme: dark;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body,
+#root {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    13px / 1.4 "Segoe UI",
+    system-ui,
+    sans-serif;
+  overflow: hidden;
+}
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+input,
+textarea,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+button.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 6px 14px;
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}

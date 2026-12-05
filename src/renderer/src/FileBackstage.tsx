@@ -1,13 +1,15 @@
-// Menu Backstage "Arquivo" estilo Foxit — 100% offline, nas cores do ícone PapyrusPDF (#1E242B, #F6ECDC, #D4A24C, #C93B2B).
+// Foxit-style "File" backstage — 100% offline, in the PapyrusPDF icon colours (#1E242B, #F6ECDC, #D4A24C, #C93B2B).
 import { useEffect, useState } from "react";
 import { formatDecimal, localeTag, type LangPref } from "../../shared/i18n.ts";
 import { PT_TO_MM } from "../../shared/print-types.ts";
 import { PapyrusLogo, PdfFileBadge } from "./BrandMark.tsx";
-import * as feat from "./features.ts";
+import { batchProcess } from "./features/batch.ts";
+import { exportImages, fromHtmlOrMarkdown, toCsv, toText, toWord } from "./features/convert.ts";
+import { compress } from "./features/optimize.ts";
 import { Icon } from "./icons.tsx";
 import { useApp, type ThemePref } from "./state.tsx";
 
-type RecentItem = Awaited<ReturnType<typeof window.papiro.recentList>>[number];
+type RecentItem = Awaited<ReturnType<typeof window.papyrus.recentList>>[number];
 
 export function FileBackstage() {
   const app = useApp();
@@ -17,12 +19,17 @@ export function FileBackstage() {
 
   useEffect(() => {
     if (!app.fileMenuOpen) return;
-    window.papiro.recentList().then(setRecent).catch(() => {});
+    window.papyrus
+      .recentList()
+      .then(setRecent)
+      .catch(() => {});
   }, [app.fileMenuOpen]);
 
   useEffect(() => {
     if (!app.fileMenuOpen) return;
-    const h = (e: KeyboardEvent) => { if (e.key === "Escape") app.setFileMenuOpen(false); };
+    const h = (e: KeyboardEvent) => {
+      if (e.key === "Escape") app.setFileMenuOpen(false);
+    };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [app]);
@@ -30,7 +37,10 @@ export function FileBackstage() {
   if (!app.fileMenuOpen) return null;
 
   const close = () => app.setFileMenuOpen(false);
-  const runAndClose = (fn: () => unknown) => { close(); fn(); };
+  const runAndClose = (fn: () => unknown) => {
+    close();
+    fn();
+  };
   const doc = app.doc;
   const p0 = doc?.info.pages[0];
   const cm = (pt: number) => formatDecimal((pt * PT_TO_MM) / 10, 1, app.lang);
@@ -38,7 +48,7 @@ export function FileBackstage() {
 
   return (
     <div className="backstage" role="dialog" aria-modal="true" aria-label={app.t("tab.file")}>
-      {/* Rail lateral estilo Foxit */}
+      {/* Foxit-style side rail */}
       <aside className="bs-rail">
         <div className="bs-head">
           <button type="button" className="bs-back" onClick={close} title={app.t("file.back")}>
@@ -49,13 +59,26 @@ export function FileBackstage() {
         </div>
 
         <nav className="bs-nav">
-          <button type="button" className={section === "open" ? "bs-item on" : "bs-item"} onClick={() => setSection("open")}>
+          <button
+            type="button"
+            className={section === "open" ? "bs-item on" : "bs-item"}
+            onClick={() => setSection("open")}
+          >
             <Icon name="open" size={16} /> {app.t("file.open")}
           </button>
-          <button type="button" className={section === "create" ? "bs-item on" : "bs-item"} onClick={() => setSection("create")}>
+          <button
+            type="button"
+            className={section === "create" ? "bs-item on" : "bs-item"}
+            onClick={() => setSection("create")}
+          >
             <Icon name="plus" size={16} /> {app.t("file.create")}
           </button>
-          <button type="button" className={section === "properties" ? "bs-item on" : "bs-item"} disabled={!doc} onClick={() => setSection("properties")}>
+          <button
+            type="button"
+            className={section === "properties" ? "bs-item on" : "bs-item"}
+            disabled={!doc}
+            onClick={() => setSection("properties")}
+          >
             <Icon name="info" size={16} /> {app.t("file.properties")}
           </button>
 
@@ -73,34 +96,54 @@ export function FileBackstage() {
 
           <div className="bs-sep" />
 
-          <button type="button" className={section === "export" ? "bs-item on" : "bs-item"} disabled={!doc} onClick={() => setSection("export")}>
+          <button
+            type="button"
+            className={section === "export" ? "bs-item on" : "bs-item"}
+            disabled={!doc}
+            onClick={() => setSection("export")}
+          >
             <Icon name="extract" size={16} /> {app.t("file.export")}
           </button>
-          <button type="button" className="bs-item" disabled={!doc} onClick={() => runAndClose(() => feat.compress(app))}>
+          <button type="button" className="bs-item" disabled={!doc} onClick={() => runAndClose(() => compress(app))}>
             <Icon name="compress" size={16} /> {app.t("file.optimizer")}
           </button>
-          <button type="button" className="bs-item" onClick={() => runAndClose(() => feat.batchProcess(app))}>
+          <button type="button" className="bs-item" onClick={() => runAndClose(() => batchProcess(app))}>
             <Icon name="batch" size={16} /> {app.t("file.actionWizard")}
           </button>
-          <button type="button" className="bs-item" disabled={!doc} onClick={() => runAndClose(() => { if (doc) app.closeTab(doc.id); })}>
+          <button
+            type="button"
+            className="bs-item"
+            disabled={!doc}
+            onClick={() =>
+              runAndClose(() => {
+                if (doc) app.closeTab(doc.id);
+              })
+            }
+          >
             <Icon name="close" size={16} /> {app.t("file.close")}
           </button>
 
           <div className="bs-sep" />
 
-          <button type="button" className={section === "appearance" ? "bs-item on" : "bs-item"} onClick={() => setSection("appearance")}>
+          <button
+            type="button"
+            className={section === "appearance" ? "bs-item on" : "bs-item"}
+            onClick={() => setSection("appearance")}
+          >
             <Icon name="sun" size={16} /> {app.t("file.appearance")}
           </button>
         </nav>
       </aside>
 
-      {/* Conteúdo à direita */}
+      {/* Content on the right */}
       <div className="bs-content">
         {section === "open" && (
           <div className="bs-open-grid">
             <div className="bs-subnav">
               <h2>{app.t("file.open")}</h2>
-              <div className="bs-subitem on"><Icon name="clock" size={16} /> {app.t("file.recentDocs")}</div>
+              <div className="bs-subitem on">
+                <Icon name="clock" size={16} /> {app.t("file.recentDocs")}
+              </div>
               <button type="button" className="bs-subitem" onClick={() => runAndClose(() => app.openFile())}>
                 <Icon name="folder" size={16} /> {app.t("file.computer")}
               </button>
@@ -117,7 +160,11 @@ export function FileBackstage() {
                 <ul className="bs-rlist">
                   {recent.map((r) => (
                     <li key={r.path}>
-                      <button type="button" className="bs-ritem" onClick={() => runAndClose(() => app.openFile(r.path))}>
+                      <button
+                        type="button"
+                        className="bs-ritem"
+                        onClick={() => runAndClose(() => app.openFile(r.path))}
+                      >
                         <PdfFileBadge size={26} />
                         <div className="bs-rmeta">
                           <b>{r.name}</b>
@@ -138,21 +185,27 @@ export function FileBackstage() {
             <h2>{app.t("file.createTitle")}</h2>
             <div className="bs-cards">
               <button type="button" className="bs-card" onClick={() => runAndClose(() => app.newFromImages())}>
-                <span className="bs-cicon gold"><Icon name="image" size={24} /></span>
+                <span className="bs-cicon gold">
+                  <Icon name="image" size={24} />
+                </span>
                 <div>
                   <b>{app.t("file.createFromImg")}</b>
                   <p>{app.t("file.createFromImgDesc")}</p>
                 </div>
               </button>
               <button type="button" className="bs-card" onClick={() => runAndClose(() => app.mergeFiles())}>
-                <span className="bs-cicon red"><Icon name="merge" size={24} /></span>
+                <span className="bs-cicon red">
+                  <Icon name="merge" size={24} />
+                </span>
                 <div>
                   <b>{app.t("file.createMerge")}</b>
                   <p>{app.t("file.createMergeDesc")}</p>
                 </div>
               </button>
-              <button type="button" className="bs-card" onClick={() => runAndClose(() => feat.fromHtmlOrMarkdown(app))}>
-                <span className="bs-cicon ink"><Icon name="htmlPdf" size={24} /></span>
+              <button type="button" className="bs-card" onClick={() => runAndClose(() => fromHtmlOrMarkdown(app))}>
+                <span className="bs-cicon ink">
+                  <Icon name="htmlPdf" size={24} />
+                </span>
                 <div>
                   <b>{app.t("file.createFromHtml")}</b>
                   <p>{app.t("file.createFromHtmlDesc")}</p>
@@ -166,29 +219,37 @@ export function FileBackstage() {
           <div className="bs-pane">
             <h2>{app.t("file.exportTitle")}</h2>
             <div className="bs-cards">
-              <button type="button" className="bs-card" onClick={() => runAndClose(() => feat.toWord(app))}>
-                <span className="bs-cicon ink"><Icon name="toWord" size={24} /></span>
+              <button type="button" className="bs-card" onClick={() => runAndClose(() => toWord(app))}>
+                <span className="bs-cicon ink">
+                  <Icon name="toWord" size={24} />
+                </span>
                 <div>
                   <b>{app.t("cmd.toWord")} (.docx)</b>
                   <p>{app.t("file.exportWordDesc")}</p>
                 </div>
               </button>
-              <button type="button" className="bs-card" onClick={() => runAndClose(() => feat.toCsv(app))}>
-                <span className="bs-cicon gold"><Icon name="csv" size={24} /></span>
+              <button type="button" className="bs-card" onClick={() => runAndClose(() => toCsv(app))}>
+                <span className="bs-cicon gold">
+                  <Icon name="csv" size={24} />
+                </span>
                 <div>
                   <b>{app.t("cmd.toCsv")} (.csv)</b>
                   <p>{app.t("file.exportCsvDesc")}</p>
                 </div>
               </button>
-              <button type="button" className="bs-card" onClick={() => runAndClose(() => feat.toText(app))}>
-                <span className="bs-cicon ink"><Icon name="toText" size={24} /></span>
+              <button type="button" className="bs-card" onClick={() => runAndClose(() => toText(app))}>
+                <span className="bs-cicon ink">
+                  <Icon name="toText" size={24} />
+                </span>
                 <div>
                   <b>{app.t("cmd.toText")} (.txt)</b>
                   <p>{app.t("file.exportTextDesc")}</p>
                 </div>
               </button>
-              <button type="button" className="bs-card" onClick={() => runAndClose(() => feat.exportImages(app))}>
-                <span className="bs-cicon red"><Icon name="imageOut" size={24} /></span>
+              <button type="button" className="bs-card" onClick={() => runAndClose(() => exportImages(app))}>
+                <span className="bs-cicon red">
+                  <Icon name="imageOut" size={24} />
+                </span>
                 <div>
                   <b>{app.t("cmd.toImg")} (PNG/JPG)</b>
                   <p>{app.t("file.exportImgDesc")}</p>
@@ -202,14 +263,24 @@ export function FileBackstage() {
           <div className="bs-pane">
             <h2>{app.t("file.propsTitle")}</h2>
             <dl className="bs-props">
-              <dt>{app.t("file.propsName")}</dt><dd>{doc.name}</dd>
-              <dt>{app.t("file.propsPath")}</dt><dd>{doc.path ?? app.t("file.propsUnsaved")}</dd>
-              <dt>{app.t("file.propsPages")}</dt><dd>{doc.info.pageCount}</dd>
-              {p0 && <><dt>{app.t("file.propsPageSize")}</dt><dd>{cm(p0.width)} × {cm(p0.height)} cm</dd></>}
+              <dt>{app.t("file.propsName")}</dt>
+              <dd>{doc.name}</dd>
+              <dt>{app.t("file.propsPath")}</dt>
+              <dd>{doc.path ?? app.t("file.propsUnsaved")}</dd>
+              <dt>{app.t("file.propsPages")}</dt>
+              <dd>{doc.info.pageCount}</dd>
+              {p0 && (
+                <>
+                  <dt>{app.t("file.propsPageSize")}</dt>
+                  <dd>
+                    {cm(p0.width)} × {cm(p0.height)} cm
+                  </dd>
+                </>
+              )}
               <dt>{app.t("file.propsSecurity")}</dt>
               <dd>{doc.info.encrypted ? app.t("file.propsEncrypted") : app.t("file.propsUnencrypted")}</dd>
             </dl>
-            <button type="button" className="primary" onClick={() => runAndClose(() => feat.compress(app))}>
+            <button type="button" className="primary" onClick={() => runAndClose(() => compress(app))}>
               {app.t("file.propsAuditBtn")}
             </button>
           </div>

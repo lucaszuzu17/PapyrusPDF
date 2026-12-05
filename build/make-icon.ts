@@ -1,8 +1,8 @@
-// Desenha os ícones em vetor com o próprio MuPDF: node build/make-icon.ts
-//   build/icon.ico  programa (bloco carvão #1E242B, monograma "P" dobrado creme/dourado/vermelho)
-//   build/file.ico  arquivo .pdf (folha creme com dobra dourada, etiqueta lateral vermelha "PDF" e monograma "P")
-//   build/icon.png  512 px, para referência, README e Electron em desenvolvimento
-// Nos tamanhos pequenos (até 24 px) os detalhes simplificam e os traços engrossam para manter legibilidade.
+// Draws the icons as vectors with MuPDF itself: node build/make-icon.ts
+//   build/icon.ico  program (charcoal block #1E242B, folded "P" monogram in cream/gold/red)
+//   build/file.ico  .pdf file (cream sheet with a gold fold, red "PDF" side label and "P" monogram)
+//   build/icon.png  512 px, for reference, README and Electron in development
+// In the small sizes (up to 24 px) the details are simplified and the strokes thicken to stay legible.
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mupdf } from "../src/engine/core.ts";
@@ -16,30 +16,23 @@ const GOLD = "#d4a24c";
 const RED = "#c93b2b";
 const RED_DARK = "#8b2217";
 
-const K = 0.5523; // constante da curva de Bézier que aproxima um quarto de círculo
+const K = 0.5523; // constant of the Bézier curve that approximates a quarter of a circle
 const rgb = (h: string): [number, number, number] =>
   [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255) as [number, number, number];
 
 type DrawCanvas = ReturnType<typeof canvas>;
 
-/** Tela de desenho numa grade de 72 unidades, renderizada em `size` pixels. */
+/** Drawing canvas on a grid of 72 units, rendered at `size` pixels. */
 function canvas(size: number) {
   const pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, size, size], true);
-  pix.clear(); // sem argumento = totalmente transparente (clear(0) deixaria preto opaco)
+  pix.clear(); // no argument = fully transparent (clear(0) would leave opaque black)
   const m = mupdf.Matrix.scale(size / 72, size / 72);
   const dev = new mupdf.DrawDevice(mupdf.Matrix.identity, pix);
   const bold = new mupdf.Font("Helvetica-Bold");
   return {
     pix,
-    fill: (p: mupdf.Path, c: string, alpha = 1) =>
-      dev.fillPath(p, false, m, mupdf.ColorSpace.DeviceRGB, rgb(c), alpha),
-    stroke: (
-      p: mupdf.Path,
-      c: string,
-      w: number,
-      cap: "Round" | "Butt" = "Round",
-      join: "Round" | "Miter" = "Round",
-    ) =>
+    fill: (p: mupdf.Path, c: string, alpha = 1) => dev.fillPath(p, false, m, mupdf.ColorSpace.DeviceRGB, rgb(c), alpha),
+    stroke: (p: mupdf.Path, c: string, w: number, cap: "Round" | "Butt" = "Round", join: "Round" | "Miter" = "Round") =>
       dev.strokePath(
         p,
         new mupdf.StrokeState({ lineCap: cap, lineJoin: join, lineWidth: w, miterLimit: 4 }),
@@ -48,7 +41,7 @@ function canvas(size: number) {
         rgb(c),
         1,
       ),
-    /** Texto em negrito centralizado em `cx`, com espaçamento extra entre letras. */
+    /** Bold text centred on `cx`, with extra spacing between letters. */
     text(s: string, cx: number, baseline: number, px: number, c: string, tracking = 0) {
       const adv = [...s].map((ch) => bold.advanceGlyph(bold.encodeCharacter(ch.codePointAt(0)!), 0) * px);
       let x = cx - (adv.reduce((a, b) => a + b, 0) + tracking * (s.length - 1)) / 2;
@@ -82,7 +75,7 @@ function rounded(x: number, y: number, w: number, h: number, r: number) {
   return p;
 }
 
-/** Retângulo com raios individuais por canto: topo-esq, topo-dir, baixo-dir, baixo-esq. */
+/** Rectangle with its own radius for each corner: top left, top right, bottom right, bottom left. */
 function roundedCorners(
   x: number,
   y: number,
@@ -108,19 +101,12 @@ function roundedCorners(
 }
 
 /**
- * Desenha o monograma "P" dobrado (fita de papel / papiro enrolado) dentro de uma caixa local 42×52,
- * posicionado em (ox, oy) com fator de escala `s`.
- * `main` = face frontal da fita (CREAM no fundo escuro; INK no fundo claro).
- * Dobras triangulares em dourado (GOLD) e rolo interno em vermelho carmesim (RED / RED_DARK).
+ * Draws the folded "P" monogram (paper ribbon / rolled papyrus) inside a local 42×52 box,
+ * placed at (ox, oy) with scale factor `s`.
+ * `main` = front face of the ribbon (CREAM on a dark background; INK on a light background).
+ * Triangular folds in gold (GOLD) and inner roll in crimson red (RED / RED_DARK).
  */
-function drawFoldedP(
-  c: DrawCanvas,
-  ox: number,
-  oy: number,
-  s: number,
-  main: string,
-  creaseShade: string | null,
-) {
+function drawFoldedP(c: DrawCanvas, ox: number, oy: number, s: number, main: string, creaseShade: string | null) {
   const px = (x: number) => ox + x * s;
   const py = (y: number) => oy + y * s;
   const poly = (pts: [number, number][]) => {
@@ -131,7 +117,7 @@ function drawFoldedP(
     return p;
   };
 
-  // 1. Face interna vermelha do rolo (curva traseira contínua do "P")
+  // 1. Red inner face of the roll (continuous back curve of the "P")
   const curlBack = new mupdf.Path();
   curlBack.moveTo(px(26.2), py(11.4));
   curlBack.lineTo(px(38.8), py(11.4));
@@ -141,7 +127,7 @@ function drawFoldedP(
   curlBack.closePath();
   c.fill(curlBack, RED);
 
-  // Sombra superior suave sob a aba horizontal
+  // Soft upper shadow under the horizontal flap
   const curlTopShade = new mupdf.Path();
   curlTopShade.moveTo(px(26.2), py(11.4));
   curlTopShade.lineTo(px(38.8), py(11.4));
@@ -151,7 +137,7 @@ function drawFoldedP(
   curlTopShade.closePath();
   c.fill(curlTopShade, RED_DARK);
 
-  // Sombra inferior suave onde o rolo frontal se encaixa na curva vermelha
+  // Soft lower shadow where the front roll meets the red curve
   const curlBotShade = new mupdf.Path();
   curlBotShade.moveTo(px(27.9), py(22.8));
   curlBotShade.curveTo(px(32.8), py(23.8), px(37.2), py(23.0), px(40.4), py(20.6));
@@ -161,7 +147,7 @@ function drawFoldedP(
   curlBotShade.closePath();
   c.fill(curlBotShade, RED_DARK);
 
-  // 2. Miolo arredondado em vermelho carmesim do espiral do papiro
+  // 2. Rounded crimson red core of the papyrus spiral
   const spiralCore = new mupdf.Path();
   spiralCore.moveTo(px(22.8), py(17.8));
   spiralCore.curveTo(px(19.6), py(17.8), px(18.0), py(20.4), px(19.0), py(23.2));
@@ -171,7 +157,7 @@ function drawFoldedP(
   spiralCore.closePath();
   c.fill(spiralCore, RED);
 
-  // 3. Aba frontal enrolada (base da barriga do "P" fluindo sem quina até a tangente externa)
+  // 3. Rolled front flap (base of the "P" bowl flowing with no edge to the outer tangent)
   const curlFront = new mupdf.Path();
   curlFront.moveTo(px(23.8), py(17.8));
   curlFront.curveTo(px(19.4), py(17.8), px(15.6), py(20.6), px(15.4), py(25.8));
@@ -184,7 +170,7 @@ function drawFoldedP(
   curlFront.closePath();
   c.fill(curlFront, main);
 
-  // 4. Barra superior horizontal com ombro arredondado contínuo até (39.0, 11.8)
+  // 4. Horizontal top bar with a continuous rounded shoulder up to (39.0, 11.8)
   const topBar = new mupdf.Path();
   topBar.moveTo(px(11.8), py(0.0));
   topBar.lineTo(px(25.2), py(0.0));
@@ -193,7 +179,7 @@ function drawFoldedP(
   topBar.closePath();
   c.fill(topBar, main);
 
-  // Vinco sutil vertical no encontro da barra superior com a dobra do topo
+  // Subtle vertical crease where the top bar meets the top fold
   if (creaseShade) {
     c.fill(
       poly([
@@ -205,7 +191,7 @@ function drawFoldedP(
     );
   }
 
-  // 5. Haste vertical principal (com chanfros 45° no topo e na base)
+  // 5. Main vertical stem (with 45° chamfers at the top and at the base)
   c.fill(
     poly([
       [0.0, 11.8],
@@ -216,7 +202,7 @@ function drawFoldedP(
     main,
   );
 
-  // Vinco sutil sob a dobra triangular do topo-esquerdo
+  // Subtle crease under the top left triangular fold
   if (creaseShade) {
     c.fill(
       poly([
@@ -228,7 +214,7 @@ function drawFoldedP(
     );
   }
 
-  // 6. Dobra triangular superior-esquerda em dourado
+  // 6. Top left triangular fold in gold
   c.fill(
     poly([
       [0.0, 11.8],
@@ -238,7 +224,7 @@ function drawFoldedP(
     GOLD,
   );
 
-  // 7. Dobra triangular inferior-direita da haste em dourado
+  // 7. Bottom right triangular fold of the stem in gold
   c.fill(
     poly([
       [0.0, 52.0],
@@ -252,11 +238,11 @@ function drawFoldedP(
 function appIcon(size: number): mupdf.Pixmap {
   const c = canvas(size);
   c.fill(rounded(0, 0, 72, 72, 16), INK);
-  // Contorno sutil: garante recorte limpo em barra de tarefas escura
+  // Subtle outline: guarantees a clean cut-out on a dark taskbar
   c.stroke(rounded(1.1, 1.1, 69.8, 69.8, 15.0), EDGE, size <= 24 ? 2.4 : 1.7);
 
   if (size <= 24) {
-    // Em 16–24 px, amplia o monograma para máxima leitura sem detalhes frágeis
+    // At 16–24 px, enlarges the monogram for maximum legibility with no fragile details
     drawFoldedP(c, 13.5, 8.0, 1.07, CREAM, null);
   } else {
     drawFoldedP(c, 15.8, 10.0, 1.0, CREAM, CREAM_SHADE);
@@ -268,7 +254,7 @@ function fileIcon(size: number): mupdf.Pixmap {
   const c = canvas(size);
   const small = size <= 24;
 
-  // 1. Folha vertical creme com canto superior direito dobrado (dog-ear)
+  // 1. Cream vertical sheet with a folded top right corner (dog-ear)
   const px = 16;
   const py = 4;
   const pw = 48;
@@ -290,7 +276,7 @@ function fileIcon(size: number): mupdf.Pixmap {
   page.closePath();
   c.fill(page, CREAM);
 
-  // Sombra sutil sob a dobra superior direita
+  // Subtle shadow under the top right fold
   if (!small) {
     const foldShadow = new mupdf.Path();
     foldShadow.moveTo(px + pw - fold, py + fold);
@@ -300,7 +286,7 @@ function fileIcon(size: number): mupdf.Pixmap {
     c.fill(foldShadow, CREAM_SHADE);
   }
 
-  // Dobra do canto superior direito em dourado
+  // Fold of the top right corner in gold
   const corner = new mupdf.Path();
   const cr = 2.4;
   const crk = cr * K;
@@ -313,17 +299,17 @@ function fileIcon(size: number): mupdf.Pixmap {
   corner.closePath();
   c.fill(corner, GOLD);
 
-  // Contorno discreto da folha (contraste tanto no Explorer claro quanto no escuro)
+  // Discreet outline of the sheet (contrast in both the light and the dark Explorer)
   c.stroke(page, PAGE_EDGE, small ? 2.2 : 1.4, "Round", "Round");
 
-  // 2. Monograma "P" dobrado (carvão + dourado + vermelho) no canto inferior direito da folha
+  // 2. Folded "P" monogram (charcoal + gold + red) in the bottom right corner of the sheet
   if (small) {
     drawFoldedP(c, 32.0, 38.0, 0.54, INK, null);
   } else {
     drawFoldedP(c, 36.2, 37.2, 0.51, INK, null);
   }
 
-  // 3. Dobra traseira da etiqueta lateral (envoltório vermelho escuro atrás da borda esquerda)
+  // 3. Back fold of the side label (dark red wrap behind the left edge)
   const tagX = small ? 5.5 : 7.0;
   const tagY = small ? 16.5 : 18.5;
   const tagW = small ? 42.0 : 38.5;
@@ -336,10 +322,10 @@ function fileIcon(size: number): mupdf.Pixmap {
   wrap.closePath();
   c.fill(wrap, RED_DARK);
 
-  // 4. Etiqueta lateral vermelha carmesim "PDF" projetada à esquerda
+  // 4. Crimson red "PDF" side label sticking out to the left
   c.fill(roundedCorners(tagX, tagY, tagW, tagH, 1.4, 2.8, 2.8, 0.6), RED);
 
-  // Em tamanhos >= 32 px exibe "PDF" em creme; nos menores (16–24 px) fica só a faixa vermelha limpa
+  // At sizes >= 32 px shows "PDF" in cream; in the smaller ones (16–24 px) only the clean red strip stays
   if (size >= 32) {
     c.text("PDF", tagX + tagW / 2 + 0.3, tagY + 12.6, 11.4, CREAM, 0.65);
   }
@@ -347,35 +333,50 @@ function fileIcon(size: number): mupdf.Pixmap {
   return c.done();
 }
 
-// ---------- arquivo .ico ----------
+// ---------- .ico file ----------
 
-/** Entrada de 256 px em PNG; as menores em bitmap de 32 bits (formato que todo programa aceita). */
+/** 256 px entry as PNG; the smaller ones as 32-bit bitmaps (a format every program accepts). */
 function icoEntry(pix: mupdf.Pixmap): Buffer {
-  const w = pix.getWidth(), h = pix.getHeight();
+  const w = pix.getWidth(),
+    h = pix.getHeight();
   if (w >= 256) return Buffer.from(pix.asPNG());
-  const src = pix.getPixels(); // RGBA com cor pré-multiplicada pela transparência
+  const src = pix.getPixels(); // RGBA with the colour premultiplied by the transparency
   const maskRow = Math.ceil(w / 32) * 4;
   const out = Buffer.alloc(40 + w * h * 4 + maskRow * h);
-  out.writeUInt32LE(40, 0); out.writeInt32LE(w, 4); out.writeInt32LE(h * 2, 8);
-  out.writeUInt16LE(1, 12); out.writeUInt16LE(32, 14); out.writeUInt32LE(w * h * 4, 20);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const s = (y * w + x) * 4, d = 40 + ((h - 1 - y) * w + x) * 4, a = src[s + 3];
-    const un = (v: number) => (a ? Math.min(255, Math.round((v * 255) / a)) : 0);
-    out[d] = un(src[s + 2]); out[d + 1] = un(src[s + 1]); out[d + 2] = un(src[s]); out[d + 3] = a;
-  }
+  out.writeUInt32LE(40, 0);
+  out.writeInt32LE(w, 4);
+  out.writeInt32LE(h * 2, 8);
+  out.writeUInt16LE(1, 12);
+  out.writeUInt16LE(32, 14);
+  out.writeUInt32LE(w * h * 4, 20);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const s = (y * w + x) * 4,
+        d = 40 + ((h - 1 - y) * w + x) * 4,
+        a = src[s + 3];
+      const un = (v: number) => (a ? Math.min(255, Math.round((v * 255) / a)) : 0);
+      out[d] = un(src[s + 2]);
+      out[d + 1] = un(src[s + 1]);
+      out[d + 2] = un(src[s]);
+      out[d + 3] = a;
+    }
   return out;
 }
 
 function ico(draw: (size: number) => mupdf.Pixmap, sizes = [256, 128, 64, 48, 40, 32, 24, 20, 16]): Buffer {
   const entries = sizes.map((s) => ({ s, data: icoEntry(draw(s)) }));
   const head = Buffer.alloc(6 + 16 * entries.length);
-  head.writeUInt16LE(1, 2); head.writeUInt16LE(entries.length, 4);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(entries.length, 4);
   let offset = head.length;
   entries.forEach((e, i) => {
     const o = 6 + i * 16;
-    head[o] = e.s >= 256 ? 0 : e.s; head[o + 1] = e.s >= 256 ? 0 : e.s;
-    head.writeUInt16LE(1, o + 4); head.writeUInt16LE(32, o + 6);
-    head.writeUInt32LE(e.data.length, o + 8); head.writeUInt32LE(offset, o + 12);
+    head[o] = e.s >= 256 ? 0 : e.s;
+    head[o + 1] = e.s >= 256 ? 0 : e.s;
+    head.writeUInt16LE(1, o + 4);
+    head.writeUInt16LE(32, o + 6);
+    head.writeUInt32LE(e.data.length, o + 8);
+    head.writeUInt32LE(offset, o + 12);
     offset += e.data.length;
   });
   return Buffer.concat([head, ...entries.map((e) => e.data)]);
@@ -385,9 +386,9 @@ const here = import.meta.dirname;
 writeFileSync(join(here, "icon.ico"), ico(appIcon));
 writeFileSync(join(here, "file.ico"), ico(fileIcon));
 writeFileSync(join(here, "icon.png"), appIcon(512).asPNG());
-// prévias para conferir a olho (não entram no instalador)
+// previews to check by eye (they do not go into the installer)
 for (const s of [256, 48, 32, 16]) {
   writeFileSync(join(here, `preview-app-${s}.png`), appIcon(s).asPNG());
   writeFileSync(join(here, `preview-file-${s}.png`), fileIcon(s).asPNG());
 }
-console.log("build/icon.ico, build/file.ico, build/icon.png e prévias gerados");
+console.log("build/icon.ico, build/file.ico, build/icon.png and previews made");
