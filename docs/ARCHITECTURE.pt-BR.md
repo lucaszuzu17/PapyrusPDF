@@ -204,5 +204,5 @@ O que se sabe que não funciona como deveria, ou que ainda não foi testado, no 
 | Testes de clique | Lote, recuperação após falha, assinatura com certificado e Markdown para PDF não são testados com cliques | `test/e2e/` |
 | Salvamento assinado | O caso de um acréscimo que falha só é testado com uma falha simulada, e não com uma falha real do MuPDF | `test/engine-language.test.ts` |
 | Impressão | Nenhuma impressora real foi usada com um documento de páginas em orientações diferentes | `src/main/print-layout.ts` |
-| Atualização a partir da 1.0.2 | Testada com os nomes e valores que a 1.0.2 grava, e não com um perfil real | `test/settings-migration.test.ts` |
+| Atualização a partir da 1.0.2 | Experimentada com um perfil real (tema e arquivos recentes vieram junto); a assinatura salva e as outras configurações foram conferidas só com os nomes e valores que a 1.0.2 grava | `test/settings-migration.test.ts` |
 | Checagem do gancho de testes | Só roda pelo `npm run dist`; um `electron-builder` rodado direto não passa por ela | `build/check-no-test-hook.ts` |
