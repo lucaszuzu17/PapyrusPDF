@@ -122,7 +122,8 @@ export async function tabsCase({
       `(() => { const v = document.querySelector(".viewer"), p = document.querySelector('.page[data-page="2"]'); return { at: v.scrollTop, target: Math.min(p.offsetTop - 16, v.scrollHeight - v.clientHeight) }; })()`,
     );
   const before = await scroll();
-  expect(before.target - before.at > 100, `the next pair starts out of place (${JSON.stringify(before)})`);
+  // On a tall screen little is left to scroll (91 px on a 1440-pixel one), so only a clear step is required.
+  expect(before.target - before.at > 20, `the next pair starts out of place (${JSON.stringify(before)})`);
   await key("Right");
   await sleep(500);
   const after = await scroll();
