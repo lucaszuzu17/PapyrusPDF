@@ -30,6 +30,6 @@ After the changes: 243 tests pass; `npm run e2e` and `npm run e2e:dist` 5 of 5 e
 
 ## Not Verified
 
-- **The workflows have never run on GitHub**, because nothing was pushed. The first pull request is the first run; NFR1 (about 20 minutes) is measured there. Locally the same steps take under 2 minutes.
+- **The pull request check has run on GitHub** (pull requests 1 and 13, 1 min 46 s and 1 min 20 s), so NFR1 is met. The click-through workflow, started by hand, has not run there yet.
 - Some fonts or Windows features may be missing on GitHub's machines. Tests that need Calibri skip themselves; others may not.
 - Artifact repositories: none (releases are manual).

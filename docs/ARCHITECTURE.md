@@ -204,5 +204,5 @@ What is known not to work as it should, or not to be tried yet, in the code as i
 | Click-through tests | Batch, crash recovery, certificate signatures and Markdown to PDF are not clicked through | `test/e2e/` |
 | Signed save | The case of one append that fails is tested only with a simulated failure, not with a real one of MuPDF | `test/engine-language.test.ts` |
 | Printing | No real printer was used with a document of mixed page orientations | `src/main/print-layout.ts` |
-| Upgrade from 1.0.2 | Tested with the names and values 1.0.2 writes, not with a real profile | `test/settings-migration.test.ts` |
+| Upgrade from 1.0.2 | Tried with one real profile (theme and recent files came through); the saved signature and the other settings were checked only with the names and values 1.0.2 writes | `test/settings-migration.test.ts` |
 | Test hook check | Runs only through `npm run dist`; a direct `electron-builder` run skips it | `build/check-no-test-hook.ts` |

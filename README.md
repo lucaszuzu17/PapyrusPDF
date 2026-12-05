@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 1.0.2" src="https://img.shields.io/badge/version-1.0.2-c93b2b?style=flat-square">
+  <img alt="Version 1.1.0" src="https://img.shields.io/badge/version-1.1.0-c93b2b?style=flat-square">
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-1e242b?style=flat-square">
   <img alt="100% Offline" src="https://img.shields.io/badge/privacy-100%25%20offline-1e242b?style=flat-square">
   <img alt="Electron 45" src="https://img.shields.io/badge/Electron-45-1e242b?style=flat-square">
@@ -79,7 +79,7 @@
 
 ### Installation (Windows)
 
-Download `PapyrusPDF-Setup-1.0.2.exe` from the [Latest Release](https://github.com/lucaszuzu17/PapyrusPDF/releases/latest) and run it.
+Download `PapyrusPDF-Setup-1.1.0.exe` from the [Latest Release](https://github.com/lucaszuzu17/PapyrusPDF/releases/latest) and run it.
 
 - **Per-user installation** (no administrator privileges required), multi-language NSIS installer (`English`, `Português`, `Español`), Desktop & Start Menu shortcuts, and clean uninstaller.
 - Registers PapyrusPDF in Windows **"Open with"** for `.pdf` files with custom icons without hijacking your default viewer (you can set it as default anytime from the Start screen).
@@ -205,7 +205,7 @@ O **PapyrusPDF** é um editor de PDF rápido, gratuito e de código aberto para 
 
 ### Instalação (Windows)
 
-Baixe o instalador `PapyrusPDF-Setup-1.0.2.exe` na página de [Releases](https://github.com/lucaszuzu17/PapyrusPDF/releases/latest) e execute.
+Baixe o instalador `PapyrusPDF-Setup-1.1.0.exe` na página de [Releases](https://github.com/lucaszuzu17/PapyrusPDF/releases/latest) e execute.
 
 - **Instalação por usuário** (não exige administrador), instalador em **Português, Inglês e Espanhol**, atalhos na Área de Trabalho e Menu Iniciar e desinstalador limpo.
 - Registra o PapyrusPDF em **"Abrir com"** para arquivos `.pdf` com ícones próprios sem sequestrar seu leitor padrão (você pode definir como padrão quando quiser pela Tela Inicial).

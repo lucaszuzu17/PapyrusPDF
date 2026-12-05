@@ -43,4 +43,4 @@
 
 - Fixes 1 and 3 in test-results.md (signed saves, large signed files) had no independent review.
 - "Known gaps" in docs/ARCHITECTURE.md lists what is known not to work as it should.
-- The check on GitHub has never run: nothing was pushed.
+- The check on GitHub ran first on pull request 1 (2026-12-01) and passed in 1 min 46 s.

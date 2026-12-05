@@ -2,6 +2,35 @@
 
 All notable changes to **PapyrusPDF** are documented in this file.
 
+## [1.1.0] — 2026-12-05
+
+An engineering release: the whole app was reviewed, made safer, reorganised and documented. No feature was removed, and settings, recent files and the saved signature of 1.0.2 keep working.
+
+### Added
+- **Signed PDFs keep their signatures when saved:** changes are appended to the signed file, so earlier signatures stay valid. Actions that would break a signature (deleting or rotating pages, redaction, editing text, protection and others) warn first.
+- **Crash recovery for every tab:** every tab with unsaved changes gets a recovery draft, not only the front one. A restored draft opens as unsaved, so closing it asks before losing work.
+- **Messages in your language:** errors and notes from the PDF engine now follow the app's language (Portuguese, English, Spanish).
+- **Documentation:** architecture, contributing, releasing, security and code of conduct guides, in English and Portuguese.
+
+### Fixed
+- Batch runs no longer overwrite a result that has the same name as another.
+- Edits to a signed PDF were lost when it was saved after an auto-save draft, a compressed copy or a space audit.
+- Signed files over about 16 MB were reported as changed after signing.
+- A signature that leaves out part of the file is no longer reported as valid.
+- Undo and redo across a save of a signed PDF no longer break its signature.
+- Pencil and highlighter strokes were cut short when the app was busy.
+- CSV exports no longer let a cell run as a spreadsheet formula.
+
+### Security
+- Every window runs sandboxed, file calls are checked in the main process, and only a fixed list of engine actions can be called.
+- Generated passwords use the system's secure random numbers.
+- The click-through test hook exists only in the test build, never in the published installer.
+- The app stays 100% offline: no network connection and no telemetry.
+
+### Changed
+- Code, comments and tests are in English, and large files were split into smaller modules.
+- Every pull request is checked on GitHub: type check, lint, format, 256 tests with coverage, and the build.
+
 ## [1.0.2] — 2026-11-26
 
 ### Fixed
