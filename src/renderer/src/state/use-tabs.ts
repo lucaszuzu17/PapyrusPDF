@@ -1,6 +1,6 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { draftIdFor } from "../../../shared/recovery-ids.ts";
-import { disposeDoc, type DocInfo, engineAt, setEngineDoc } from "../api.ts";
+import { type DocInfo, disposeDoc, engineAt, setEngineDoc } from "../api.ts";
 import { tts } from "../tts.ts";
 import { SESSION_KEY } from "./helpers.ts";
 import type { TabSnap } from "./types.ts";
@@ -34,6 +34,15 @@ export function useTabs(state: DocumentState, language: Language, dialogs: Dialo
   const { tRef } = language;
   const { ask } = dialogs;
   const { notify } = tasks;
+  const scanTimers = useRef(new Map<number, number>());
+
+  useEffect(() => {
+    const timers = scanTimers.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   // ---------- tabs ----------
 
@@ -110,6 +119,11 @@ export function useTabs(state: DocumentState, language: Language, dialogs: Dialo
       const list = tabsRef.current;
       const i = list.findIndex((x) => x.id === id);
       const rest = list.filter((x) => x.id !== id);
+      const pendingScan = scanTimers.current.get(id);
+      if (pendingScan !== undefined) {
+        window.clearTimeout(pendingScan);
+        scanTimers.current.delete(id);
+      }
       setTabs(rest);
       snaps.current.delete(id);
       if (docRef.current?.id === id) {
@@ -152,9 +166,7 @@ export function useTabs(state: DocumentState, language: Language, dialogs: Dialo
   /** The document is already open in the engine (`id`): shows it in a tab (new, or the same one for `adoptFile`). */
   const loaded = useCallback(
     async (id: number, name: string, path: string | null, info: DocInfo, keepPage?: number) => {
-      // files from the disk enter the recent files and reopen at the page they were at
-      const last = path ? await window.papyrus.recentAdd(path).catch(() => 0) : 0;
-      const start = Math.max(0, Math.min(keepPage ?? last, info.pageCount - 1));
+      const start = Math.max(0, Math.min(keepPage ?? 0, Math.max(0, info.pageCount - 1)));
       if (docRef.current?.id !== id) stash();
       setTabs((ts) =>
         ts.some((x) => x.id === id)
@@ -166,21 +178,64 @@ export function useTabs(state: DocumentState, language: Language, dialogs: Dialo
         first && keepPage === undefined
           ? Math.min(1.6, Math.max(0.5, (viewportWidth.current - 64) / first.width))
           : cur.current.zoom;
-      const sc = await engineAt(id)
-        .scannedPages()
-        .catch(() => [] as number[]);
+      const docRev = ++revSeq.current;
+      const docGen = ++revSeq.current;
       show({
-        doc: { id, path, name, info, rev: ++revSeq.current, gen: ++revSeq.current },
+        doc: { id, path, name, info, rev: docRev, gen: docGen },
         page: start,
         zoom: z,
         search: { query: "", hits: [], active: -1 },
-        scanned: sc,
+        scanned: [],
         selectedPages: [],
         view: "read",
       });
       setTool((tl) => (tl === "hand" ? tl : "select"));
+
+      // Register in recent files without blocking first paint; restore remembered page if still on initial page.
+      if (path) {
+        window.papyrus
+          .recentAdd(path)
+          .then((last) => {
+            if (keepPage !== undefined || !Number.isInteger(last) || last <= 0 || info.pageCount <= 1) return;
+            const remembered = Math.max(0, Math.min(last, info.pageCount - 1));
+            if (remembered === start) return;
+            if (docRef.current?.id === id && docRef.current.gen === docGen) {
+              if (cur.current.page !== start) return;
+              setPage(remembered);
+              setGotoSignal((g) => ({ page: remembered, n: g.n + 1 }));
+            } else {
+              const stashed = snaps.current.get(id);
+              if (stashed && stashed.doc.gen === docGen && stashed.page === start) {
+                stashed.page = remembered;
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
+      // Defer scanned-page detection until after first visible page renders; ignore stale results if tab changed.
+      const prevTimer = scanTimers.current.get(id);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      const timer = window.setTimeout(() => {
+        scanTimers.current.delete(id);
+        const stillLive =
+          (docRef.current?.id === id && docRef.current.gen === docGen) || snaps.current.get(id)?.doc.gen === docGen;
+        if (!stillLive) return;
+        engineAt(id)
+          .scannedPages()
+          .then((sc) => {
+            if (docRef.current?.id === id && docRef.current.gen === docGen) {
+              setScanned(sc);
+            } else {
+              const stashed = snaps.current.get(id);
+              if (stashed && stashed.doc.gen === docGen) stashed.scanned = sc;
+            }
+          })
+          .catch(() => {});
+      }, 60);
+      scanTimers.current.set(id, timer);
     },
-    [stash, show, cur, docRef, revSeq, setTabs, setTool, viewportWidth],
+    [stash, show, cur, docRef, revSeq, setGotoSignal, setPage, setScanned, setTabs, setTool, snaps, viewportWidth],
   );
 
   return { switchTab, cycleTab, closeTab, loaded };

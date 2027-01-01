@@ -3,8 +3,8 @@ import { type I18nKey, translate, type UiLang } from "../shared/i18n.ts";
 import type { PdfEngine } from "./core.ts";
 import type { FontProvider } from "./engine-types.ts";
 import { probeIncrementalSave } from "./save-options.ts";
-import type { Type3Recovered } from "./type3-recovery.ts";
 import type { Type3FontInfo } from "./type3.ts";
+import type { Type3Recovered } from "./type3-recovery.ts";
 
 /**
  * The state of one `PdfEngine`, shared with the topic modules. Internal to the engine: nothing outside
@@ -41,6 +41,10 @@ export class EngineContext {
   appendBase: Uint8Array | null = null;
   diskBytes: Uint8Array | null = null;
   lang: UiLang; // of the messages and of the text written into documents (ADR-009)
+  // Monotonic cache-invalidation counters for this engine instance.
+  docGen = 0; // bumped on open/reopen/unlock/close
+  contentRev = 0; // bumped on any content/structure mutation, undo, or redo
+  layerRev = 0; // bumped on OCG layer visibility toggles (not an undoable edit)
 
   constructor(engine: PdfEngine, opts: { fonts?: FontProvider; incrementalProbe?: () => boolean; lang?: UiLang }) {
     this.engine = engine;
@@ -60,6 +64,26 @@ export class EngineContext {
     this.gsRefs.clear();
     for (const f of this.sysFonts.values()) f.font.destroy();
     this.sysFonts.clear();
+    this.contentRev++;
+  }
+
+  bumpDocGen(): number {
+    this.docGen++;
+    this.contentRev = 0;
+    this.layerRev = 0;
+    return this.docGen;
+  }
+
+  bumpContentRev(): number {
+    return ++this.contentRev;
+  }
+
+  bumpLayerRev(): number {
+    return ++this.layerRev;
+  }
+
+  revisionState(): { docGen: number; contentRev: number; layerRev: number } {
+    return { docGen: this.docGen, contentRev: this.contentRev, layerRev: this.layerRev };
   }
 
   // ---------- internals ----------
@@ -76,6 +100,7 @@ export class EngineContext {
       fn();
       doc.endOperation();
       this.modified = true;
+      this.contentRev++;
       this.saveRedoStack = [];
     } catch (e) {
       doc.abandonOperation();

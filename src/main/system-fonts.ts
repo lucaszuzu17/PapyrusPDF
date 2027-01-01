@@ -149,7 +149,64 @@ function load(): Entry[] {
   return list;
 }
 
-const cache = new Map<string, { data: Uint8Array; subfont: number; file: string } | null>();
+const MAX_FONT_DATA_CACHE_BYTES = 24 * 1024 * 1024;
+const MAX_RESOLVED_NAMES = 512;
+
+// Maps normalized PDF font names (subset prefix stripped) to resolved file metadata.
+const resolvedCache = new Map<string, { file: string; subfont: number } | null>();
+// Deduplicated byte-bounded LRU cache keyed by normalized lowercase file path.
+const fileDataCache = new Map<string, Uint8Array>();
+let fileDataBytes = 0;
+
+function stripSubsetPrefix(pdfName: string): string {
+  return pdfName.replace(/^[A-Z]{6}\+/, "");
+}
+
+function readCachedFontFile(file: string): Uint8Array | null {
+  const key = file.toLowerCase();
+  const cached = fileDataCache.get(key);
+  if (cached) {
+    fileDataCache.delete(key);
+    fileDataCache.set(key, cached);
+    return cached;
+  }
+  if (!existsSync(file)) return null;
+  let data: Uint8Array;
+  try {
+    const buf = readFileSync(file);
+    data = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  } catch {
+    return null;
+  }
+  const size = data.byteLength;
+  if (size <= MAX_FONT_DATA_CACHE_BYTES) {
+    while (fileDataBytes + size > MAX_FONT_DATA_CACHE_BYTES && fileDataCache.size > 0) {
+      const oldestKey = fileDataCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = fileDataCache.get(oldestKey)!;
+      fileDataCache.delete(oldestKey);
+      fileDataBytes -= oldest.byteLength;
+    }
+    fileDataCache.set(key, data);
+    fileDataBytes += size;
+  }
+  return data;
+}
+
+export function clearSystemFontCache(): void {
+  resolvedCache.clear();
+  fileDataCache.clear();
+  fileDataBytes = 0;
+}
+
+export function systemFontCacheStats(): { names: number; files: number; bytes: number; maxBytes: number } {
+  return {
+    names: resolvedCache.size,
+    files: fileDataCache.size,
+    bytes: fileDataBytes,
+    maxBytes: MAX_FONT_DATA_CACHE_BYTES,
+  };
+}
 
 /**
  * File of a Windows font equivalent to the PDF's ("BCDEEE+Calibri-Bold" → calibrib.ttf).
@@ -158,29 +215,31 @@ const cache = new Map<string, { data: Uint8Array; subfont: number; file: string 
  */
 export function findSystemFont(pdfName: string): { data: Uint8Array; subfont: number; file: string } | null {
   if (process.platform !== "win32") return null;
-  if (cache.has(pdfName)) return cache.get(pdfName)!;
-  const list = load();
-  const key = fontKey(pdfName);
-  const st = fontStyle(pdfName);
-  const fam = st.family.toLowerCase();
-  const famTight = fam.replace(/\s/g, "");
-  const wantSym = isSymbolicFont(pdfName);
-  const eligible = list.filter((e) => wantSym || !isSymbolicFont(e.family));
-  const hit =
-    eligible.find((e) => e.key === key) ??
-    eligible.find((e) => e.family === fam && e.bold === st.bold && e.italic === st.italic) ??
-    eligible.find((e) => e.family.replace(/\s/g, "") === famTight && e.bold === st.bold && e.italic === st.italic) ??
-    eligible.find((e) => e.family === fam && e.bold === st.bold && !e.italic) ??
-    eligible.find((e) => e.family === fam && !e.bold && !e.italic) ??
-    eligible.find((e) => e.family.replace(/\s/g, "") === famTight && !e.bold && !e.italic);
-  let found: { data: Uint8Array; subfont: number; file: string } | null = null;
-  if (hit && existsSync(hit.file)) {
-    try {
-      found = { data: new Uint8Array(readFileSync(hit.file)), subfont: hit.subfont, file: hit.file };
-    } catch {
-      found = null;
+  const cacheKey = stripSubsetPrefix(pdfName);
+  let resolved = resolvedCache.get(cacheKey);
+  if (resolved === undefined) {
+    const list = load();
+    const key = fontKey(pdfName);
+    const st = fontStyle(pdfName);
+    const fam = st.family.toLowerCase();
+    const famTight = fam.replace(/\s/g, "");
+    const wantSym = isSymbolicFont(pdfName);
+    const eligible = list.filter((e) => wantSym || !isSymbolicFont(e.family));
+    const hit =
+      eligible.find((e) => e.key === key) ??
+      eligible.find((e) => e.family === fam && e.bold === st.bold && e.italic === st.italic) ??
+      eligible.find((e) => e.family.replace(/\s/g, "") === famTight && e.bold === st.bold && e.italic === st.italic) ??
+      eligible.find((e) => e.family === fam && e.bold === st.bold && !e.italic) ??
+      eligible.find((e) => e.family === fam && !e.bold && !e.italic) ??
+      eligible.find((e) => e.family.replace(/\s/g, "") === famTight && !e.bold && !e.italic);
+    resolved = hit ? { file: hit.file, subfont: hit.subfont } : null;
+    if (resolvedCache.size >= MAX_RESOLVED_NAMES) {
+      const oldest = resolvedCache.keys().next().value;
+      if (oldest !== undefined) resolvedCache.delete(oldest);
     }
+    resolvedCache.set(cacheKey, resolved);
   }
-  cache.set(pdfName, found);
-  return found;
+  if (!resolved) return null;
+  const data = readCachedFontFile(resolved.file);
+  return data ? { data, subfont: resolved.subfont, file: resolved.file } : null;
 }

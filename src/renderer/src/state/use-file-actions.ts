@@ -3,7 +3,7 @@ import { draftIdFor } from "../../../shared/recovery-ids.ts";
 import { disposeDoc, engine, engineAt } from "../api.ts";
 import { shouldWarnBeforeSave } from "../rewrite-guard.ts";
 import type { InFile } from "../state.tsx";
-import { baseName, errText, samePath, SESSION_KEY } from "./helpers.ts";
+import { baseName, errText, SESSION_KEY, samePath } from "./helpers.ts";
 import type { Dialogs } from "./use-dialogs.ts";
 import type { DocumentActions } from "./use-document-actions.ts";
 import type { DocumentState } from "./use-document-state.ts";
@@ -37,7 +37,8 @@ export function useFileActions(
       const e = engineAt(id);
       try {
         let info = await e.open(f.bytes, baseName(f.name));
-        if (await e.needsPassword()) {
+        // Only query needsPassword() when open() returned the pending-password stub (encrypted with 0 pages).
+        if (info.encrypted && info.pageCount === 0 && (await e.needsPassword())) {
           for (;;) {
             const pw = await ask({
               kind: "password",

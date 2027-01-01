@@ -387,9 +387,13 @@ export function inspectType3Font(ref: mupdf.PDFObject): Type3FontInfo | null {
 }
 
 /** Walks the resources of a page (and its Form XObjects) and returns every Type 3 font found. */
-export function pageType3Fonts(pageObj: mupdf.PDFObject): Type3FontInfo[] {
-  const seenFonts = new Set<number>();
-  const seenForms = new Set<number>();
+export function pageType3Fonts(
+  pageObj: mupdf.PDFObject,
+  sharedSeenFonts?: Set<number>,
+  sharedSeenForms?: Set<number>,
+): Type3FontInfo[] {
+  const seenFonts = sharedSeenFonts ?? new Set<number>();
+  const seenForms = sharedSeenForms ?? new Set<number>();
   const out: Type3FontInfo[] = [];
   const walk = (res: mupdf.PDFObject, depth: number) => {
     if (!res.isDictionary() || depth > 5) return;
@@ -425,6 +429,8 @@ export function pageType3Fonts(pageObj: mupdf.PDFObject): Type3FontInfo[] {
  */
 export function repairType3FontBBoxes(doc: mupdf.PDFDocument): Map<number, Type3FontInfo> {
   const all = new Map<number, Type3FontInfo>();
+  const seenFonts = new Set<number>();
+  const seenForms = new Set<number>();
   const n = doc.countPages();
   for (let i = 0; i < n; i++) {
     let pageObj: mupdf.PDFObject;
@@ -433,7 +439,7 @@ export function repairType3FontBBoxes(doc: mupdf.PDFDocument): Map<number, Type3
     } catch {
       continue;
     }
-    for (const info of pageType3Fonts(pageObj)) {
+    for (const info of pageType3Fonts(pageObj, seenFonts, seenForms)) {
       if (all.has(info.objNum)) continue;
       all.set(info.objNum, info);
       if (!info.actualBBox) continue;

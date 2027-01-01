@@ -101,6 +101,16 @@ export function cancelOpen(ctx: EngineContext): void {
   ctx.pending = null;
 }
 
+/** Releases unreferenced cached images, fonts and glyphs inside MuPDF's shared WASM store. */
+export function releaseMuPdfStore(full = true): void {
+  try {
+    if (full) mupdf.emptyStore();
+    else mupdf.shrinkStore(50);
+  } catch {
+    /* ignore if store API is unavailable */
+  }
+}
+
 function adopt(ctx: EngineContext, doc: mupdf.PDFDocument, title: string, password: string): void {
   ctx.doc?.destroy();
   ctx.doc = doc;
@@ -109,6 +119,7 @@ function adopt(ctx: EngineContext, doc: mupdf.PDFDocument, title: string, passwo
   ctx.modified = false;
   ctx.encrypted = !doc.getTrailer().get("Encrypt").isNull();
   ctx.forgetRefs();
+  ctx.bumpDocGen();
   ctx.signed = documentHasSignatures(doc);
   ctx.needsFullRewrite = false;
   ctx.incrementalFailed = false;
@@ -121,8 +132,10 @@ function adopt(ctx: EngineContext, doc: mupdf.PDFDocument, title: string, passwo
 
 export function close(ctx: EngineContext): void {
   ctx.engine.cancelOpen();
+  ctx.forgetRefs();
   ctx.doc?.destroy();
   ctx.doc = null;
+  ctx.bumpDocGen();
   ctx.type3Info.clear();
   ctx.type3Cache.clear();
   ctx.baselineBytes = null;
@@ -132,6 +145,7 @@ export function close(ctx: EngineContext): void {
   ctx.needsFullRewrite = false;
   ctx.appendBase = null;
   ctx.diskBytes = null;
+  releaseMuPdfStore(true);
 }
 
 /** Does the open document have at least one digital signature? */
