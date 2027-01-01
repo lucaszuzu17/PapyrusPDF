@@ -190,3 +190,48 @@ test("an unsigned document's draft is its bytes, as before", () => {
   e.close();
   same.close();
 });
+
+test("writeRecoveryDraftToFile matches draftBytes byte-for-byte on signed and unsigned PDFs", async (t) => {
+  const { existsSync, mkdirSync, readFileSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { writeRecoveryDraftToFile } = await import("../src/engine/topics/save.ts");
+  const dir = join(import.meta.dirname, "tmp", `signed-direct-${process.pid}-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(dir, { recursive: true });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Signed incremental PDF: direct file write matches draftBytes() and preserves valid signatures.
+  withSigned((e) => {
+    note(e, "direct-signed");
+    const expected = e.draftBytes();
+    const outPath = join(dir, "signed.pdf.tmp");
+    const res = writeRecoveryDraftToFile((e as unknown as { ctx: never }).ctx, outPath);
+    assert.equal(res.status, "saved");
+    assert.equal(res.bytes, expected.length);
+    const written = new Uint8Array(readFileSync(outPath));
+    assert.deepEqual(written, expected);
+    assert.deepEqual(read(written), { signatures: ["valid"], notes: ["direct-signed"] });
+  });
+
+  // Unsigned PDF: compare two identically edited engines (saveToBuffer with objstms bumps ObjStm numbers on repeat).
+  const u1 = new PdfEngine();
+  const u2 = new PdfEngine();
+  t.after(() => {
+    u1.close();
+    u2.close();
+  });
+  for (const x of [u1, u2]) {
+    x.open(sample(1), "plain");
+    note(x, "direct-unsigned");
+  }
+  const expectedU = u1.draftBytes();
+  const outU = join(dir, "unsigned.pdf.tmp");
+  const resU = writeRecoveryDraftToFile((u2 as unknown as { ctx: never }).ctx, outU);
+  assert.equal(resU.status, "saved");
+  assert.deepEqual(new Uint8Array(readFileSync(outU)), expectedU);
+
+  const outBig = join(dir, "too-big.pdf.tmp");
+  const resBig = writeRecoveryDraftToFile((u2 as unknown as { ctx: never }).ctx, outBig, 10);
+  assert.equal(resBig.status, "too-large");
+  assert.ok(resBig.bytes > 10);
+  assert.equal(existsSync(outBig), false);
+});

@@ -1,9 +1,16 @@
+import { closeSync, fsyncSync, openSync, rmSync, writeSync } from "node:fs";
 import * as mupdf from "mupdf";
 import { copyChanges, holdsAllOf } from "../append-changes.ts";
 import type { EngineContext } from "../context.ts";
 import { INCREMENTAL_OPTIONS, SAVE_OPTIONS, startsWithBytes } from "../save-options.ts";
 import type { DocInfo } from "../types.ts";
 import { keepSignedBytes, openKeepingSaveHistory } from "./document.ts";
+
+/** Maximum size of an auto-saved crash-recovery draft (25 MB). */
+export const MAX_RECOVERY_DRAFT_BYTES = 25_000_000;
+
+/** Outcome of writing a recovery draft directly from the engine to a temporary file. */
+export type WriteRecoveryDraftResult = { status: "saved"; bytes: number } | { status: "too-large"; bytes: number };
 
 /**
  * Saves and keeps an earlier snapshot in the undo stack, so that `Ctrl+Z` works even after saving.
@@ -45,9 +52,11 @@ export function appendedBytes(ctx: EngineContext): Uint8Array {
 
 function writtenBytes(doc: mupdf.PDFDocument, options: string): Uint8Array {
   const buf = doc.saveToBuffer(options);
-  const out = new Uint8Array(buf.asUint8Array());
-  buf.destroy();
-  return out;
+  try {
+    return new Uint8Array(buf.asUint8Array());
+  } finally {
+    buf.destroy();
+  }
 }
 
 /**
@@ -58,14 +67,16 @@ function bytesWithChanges(ctx: EngineContext): Uint8Array {
   if (!ctx.appendBase) throw new Error(ctx.t("engine.incrementalSaveFailed"));
   const copy = scratch(ctx, ctx.appendBase);
   let check: mupdf.PDFDocument | null = null;
+  let buf: mupdf.Buffer | null = null;
   try {
     if (!copyChanges(ctx.d(), copy)) return new Uint8Array(ctx.appendBase);
-    const out = writtenBytes(copy, INCREMENTAL_OPTIONS);
-    check = scratch(ctx, out);
+    buf = copy.saveToBuffer(INCREMENTAL_OPTIONS);
+    check = scratch(ctx, buf);
     if (!holdsAllOf(ctx.d(), check)) throw new Error(ctx.t("engine.incrementalSaveFailed"));
-    return out;
+    return new Uint8Array(buf.asUint8Array());
   } finally {
     check?.destroy();
+    buf?.destroy();
     copy.destroy();
   }
 }
@@ -102,6 +113,102 @@ export function draftBytes(ctx: EngineContext): Uint8Array {
   return ctx.engine.peekBytes();
 }
 
+function writeSyncedToTemp(filePath: string, data: Uint8Array): void {
+  const fd = openSync(filePath, "w");
+  let ok = false;
+  try {
+    let offset = 0;
+    while (offset < data.byteLength) {
+      offset += writeSync(fd, data, offset, data.byteLength - offset);
+    }
+    fsyncSync(fd);
+    ok = true;
+  } finally {
+    closeSync(fd);
+    if (!ok) rmSync(filePath, { force: true });
+  }
+}
+
+/** Checks a MuPDF buffer against `maxBytes` BEFORE copying or writing, then writes its zero-copy view + fsync. */
+function writeBufferToTemp(buf: mupdf.Buffer, tmpPath: string, maxBytes: number): WriteRecoveryDraftResult {
+  try {
+    const bytes = buf.getLength();
+    if (bytes > maxBytes) return { status: "too-large", bytes };
+    // No WASM calls occur while `view` is written, so libmupdf.HEAPU8 cannot detach.
+    writeSyncedToTemp(tmpPath, buf.asUint8Array());
+    return { status: "saved", bytes };
+  } finally {
+    buf.destroy();
+  }
+}
+
+/**
+ * Writes a crash-recovery draft directly from MuPDF to `tmpPath` without copying bytes into JS or crossing IPC.
+ * - For a signed document in incremental mode, `appendBase.length > maxBytes` is a provable lower bound on the
+ *   incremental output (`out` always starts with `appendBase`), so it exits in O(1) with 0 bytes allocated.
+ * - For unsigned or rewrite-mode documents, original size is NEVER trusted (deleting pages can shrink a >25 MB PDF
+ *   below the limit): MuPDF serialises to a WASM buffer, checks `buf.getLength() > maxBytes` first, and writes the
+ *   zero-copy WASM view directly to `tmpPath` with `fsync` before destroying the buffer.
+ */
+export function writeRecoveryDraftToFile(
+  ctx: EngineContext,
+  tmpPath: string,
+  maxBytes = MAX_RECOVERY_DRAFT_BYTES,
+): WriteRecoveryDraftResult {
+  const mode = ctx.engine.saveMode();
+  if (mode === "incremental" && ctx.appendBase) {
+    if (ctx.appendBase.length > maxBytes) {
+      return { status: "too-large", bytes: ctx.appendBase.length };
+    }
+    const copy = scratch(ctx, ctx.appendBase);
+    let check: mupdf.PDFDocument | null = null;
+    let buf: mupdf.Buffer | null = null;
+    let unchanged = false;
+    let incrementalOk = false;
+    let tooLargeBytes = 0;
+    try {
+      if (!copyChanges(ctx.d(), copy)) {
+        unchanged = true;
+        incrementalOk = true;
+      } else {
+        buf = copy.saveToBuffer(INCREMENTAL_OPTIONS);
+        const bytes = buf.getLength();
+        if (bytes > maxBytes) {
+          tooLargeBytes = bytes;
+        } else if (!startsWithBytes(buf.asUint8Array(), ctx.appendBase)) {
+          ctx.incrementalFailed = true;
+        } else {
+          check = scratch(ctx, buf);
+          if (holdsAllOf(ctx.d(), check)) {
+            incrementalOk = true;
+          } else {
+            ctx.incrementalFailed = true;
+          }
+        }
+      }
+    } catch {
+      ctx.incrementalFailed = true;
+    } finally {
+      check?.destroy();
+      copy.destroy();
+      if (!incrementalOk) {
+        buf?.destroy();
+        buf = null;
+      }
+    }
+    if (tooLargeBytes > 0) return { status: "too-large", bytes: tooLargeBytes };
+    if (incrementalOk) {
+      // Disk write runs outside the incremental catch so OS errors (ENOSPC/EPERM) never flip incrementalFailed.
+      if (unchanged) {
+        writeSyncedToTemp(tmpPath, ctx.appendBase);
+        return { status: "saved", bytes: ctx.appendBase.length };
+      }
+      return writeBufferToTemp(buf!, tmpPath, maxBytes);
+    }
+  }
+  return writeBufferToTemp(ctx.d().saveToBuffer(SAVE_OPTIONS), tmpPath, maxBytes);
+}
+
 function pushSaveSnapshot(stack: Uint8Array[], bytes: Uint8Array): void {
   stack.push(bytes);
   const maxBytes = 40_000_000;
@@ -125,8 +232,8 @@ function reopenFrom(ctx: EngineContext, out: Uint8Array): void {
   ctx.modified = modified;
 }
 
-/** Opens bytes as a separate document (for exports that do not touch the current document). */
-export function scratch(ctx: EngineContext, bytes: Uint8Array): mupdf.PDFDocument {
+/** Opens bytes or a MuPDF buffer as a separate document (for exports that do not touch the current document). */
+export function scratch(ctx: EngineContext, bytes: Uint8Array | mupdf.Buffer): mupdf.PDFDocument {
   const d = mupdf.Document.openDocument(bytes, "application/pdf").asPDF()!;
   if (d.needsPassword() && ctx.password) d.authenticatePassword(ctx.password);
   return d;
