@@ -15,6 +15,7 @@ import { planRecBatches } from "../src/engine/ocr-paddle-ops.ts";
 import { preprocessPixelsForOcr, type QuarterTurn } from "../src/engine/ocr-prep.ts";
 import { generateTestPfx } from "../src/engine/sign.ts";
 import { ocrPage } from "../src/engine/topics/ocr-layer.ts";
+import { createOcrPool } from "../src/main/ocr-pool.ts";
 import type { OcrWorkerResponse } from "../src/main/ocr-worker.ts";
 
 interface LineSpec {
@@ -416,37 +417,15 @@ test("dedicated ocr-worker executes off-thread with zero-copy transfer, cancella
     const prep = preprocessPixelsForOcr(img.pixels, img.w, img.h, 3, false, false);
 
     // 1. Pre-cancelled job returns cancelled=true immediately
+    const baseReq = { width: prep.width, height: prep.height, comps: 1, langs: "por", quality: "neural", uiLang: "en" };
     worker.postMessage({ type: "cancel", jobId: 99 });
-    const cancelledRes = await send({
-      type: "recognize",
-      jobId: 99,
-      buf: new Uint8Array(prep.gray),
-      width: prep.width,
-      height: prep.height,
-      comps: 1,
-      langs: "por",
-      quality: "neural",
-      uiLang: "en",
-    });
+    const cancelledRes = await send({ type: "recognize", jobId: 99, buf: new Uint8Array(prep.gray), ...baseReq });
     assert.equal(cancelledRes.ok, false);
     if (!cancelledRes.ok) assert.equal(cancelledRes.cancelled, true);
 
     // 2. Zero-copy ArrayBuffer transfer succeeds and detaches caller's buffer
     const transferBuf = new Uint8Array(prep.gray);
-    const res = await send(
-      {
-        type: "recognize",
-        jobId: 100,
-        buf: transferBuf,
-        width: prep.width,
-        height: prep.height,
-        comps: 1,
-        langs: "por",
-        quality: "neural",
-        uiLang: "en",
-      },
-      [transferBuf.buffer],
-    );
+    const res = await send({ type: "recognize", jobId: 100, buf: transferBuf, ...baseReq }, [transferBuf.buffer]);
     assert.equal(transferBuf.byteLength, 0, "buffer was transferred zero-copy to worker");
     assert.equal(res.ok, true);
     if (res.ok) {
@@ -456,12 +435,80 @@ test("dedicated ocr-worker executes off-thread with zero-copy transfer, cancella
     }
 
     // 3. Explicit dispose clears worker slots
-    const disp = await send({ type: "dispose" });
-    assert.equal(disp.ok, true);
+    assert.equal((await send({ type: "dispose" })).ok, true);
     const st = await send({ type: "stats" });
     assert.equal(st.ok, true);
     if (st.ok) assert.equal(st.stats?.slots.length, 0);
   } finally {
     await worker.terminate();
+  }
+});
+
+test("OCR rejects oversized page dimensions and excessive DPI before allocating a Pixmap", async () => {
+  const doc = new mupdf.PDFDocument();
+  doc.insertPage(-1, doc.addPage([0, 0, 14400, 14400], 0, doc.newDictionary(), ""));
+  const buf = doc.saveToBuffer("");
+  const bytes = new Uint8Array(buf.asUint8Array());
+  buf.destroy();
+  doc.destroy();
+
+  const e = new PdfEngine({ lang: "en" });
+  e.open(bytes, "huge-page");
+  const noopRec = async () => [];
+  try {
+    await assert.rejects(() => e.ocrPage(0, noopRec, 300, true), /not valid.*40 MP/i, "huge page rejected at 300 DPI");
+    await assert.rejects(() => e.ocrPage(0, noopRec, 2000, true), /not valid/i, "DPI > 1200 rejected");
+  } finally {
+    e.close();
+  }
+});
+
+test("createOcrPool is lazy, runs 2 workers in parallel, cancels under 300 ms, and disposes cleanly", async () => {
+  const cacheDir = join(tmpdir(), `papyrus-pool-${process.pid}`);
+  const pool = createOcrPool({ cachePath: cacheDir, workerCount: 2, idleMs: 10_000 });
+  const recOpts = { lang: "por", quality: "best" as const, uiLang: "en" };
+  try {
+    assert.deepEqual(pool.stats(), { activeWorkers: 0, queuedJobs: 0 }, "zero workers before first OCR call");
+    const img = renderLinesRgb(
+      [
+        { text: "Parallel OCR pool page verification 2026", x: 45, y: 750, size: 14 },
+        { text: "Documentação técnica processada em paralelo", x: 45, y: 710, size: 14 },
+      ],
+      220,
+    );
+    const prep = preprocessPixelsForOcr(img.pixels, img.w, img.h, 3, false, false);
+    const run = (jobId: string) => pool.recognizeRgb(jobId, prep.gray, prep.width, prep.height, 1, recOpts);
+
+    // 1. Multi-page parallel execution spawns 2 workers and recognizes all 4 pages accurately
+    const results = await Promise.all([0, 1, 2, 3].map(() => run("job-par")));
+    assert.equal(pool.stats().activeWorkers, 2, "multi-page workload scaled up to 2 workers");
+    for (const r of results) {
+      assert.equal(r.engine, "paddle");
+      const text = r.words.map((w) => w.text).join(" ");
+      assert.match(text, /Parallel OCR pool/i);
+      assert.match(text, /Documentação/);
+    }
+
+    // 2. Orientation probe runs cleanly on live pool
+    const ori = await pool.detectOrientation("job-ori", img.pixels, img.w, img.h, "en");
+    assert.equal(ori.angle, 0);
+    assert.ok(ori.confidence > 0.5);
+
+    // 3. Mid-job cancellation rejects in-flight and queued requests in < 300 ms
+    const [c1, c2] = [run("job-cancel"), run("job-cancel")];
+    const tc0 = performance.now();
+    pool.cancel("job-cancel");
+    await assert.rejects(() => c1, isOcrCancelled);
+    await assert.rejects(() => c2, isOcrCancelled);
+    const cancelMs = performance.now() - tc0;
+    assert.ok(cancelMs < 300, `pool cancel latency too slow: ${cancelMs.toFixed(1)} ms`);
+
+    // 4. Subsequent non-cancelled job succeeds after cancellation
+    const after = await run("job-after");
+    assert.match(after.words.map((w) => w.text).join(" "), /Parallel OCR pool/i);
+  } finally {
+    await pool.dispose();
+    assert.deepEqual(pool.stats(), { activeWorkers: 0, queuedJobs: 0 }, "dispose terminated all workers");
+    rmSync(cacheDir, { recursive: true, force: true });
   }
 });

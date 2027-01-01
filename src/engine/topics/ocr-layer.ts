@@ -6,6 +6,7 @@ import type { OcrWord, Recognizer } from "../engine-types.ts";
 import { normalizePdfText } from "../fonts.ts";
 import { OcrCancelledError } from "../ocr-paddle.ts";
 import { preprocessPixelsForOcr, type QuarterTurn, unrotateOcrBox } from "../ocr-prep.ts";
+import { assertPageRenderBudget, MAX_DPI, MAX_PIXMAP_DIM, OCR_MAX_PIXELS } from "../render-limits.ts";
 import type { DocInfo } from "../types.ts";
 import { base14Source, encodeLineOps } from "./editing-fonts.ts";
 
@@ -83,8 +84,21 @@ export async function prepareOcrPage(
   } = { needPng: false },
 ): Promise<PreparedOcrPage> {
   if (opts.isCancelled?.()) throw new OcrCancelledError();
+  if (!Number.isFinite(dpi) || dpi <= 0 || dpi > MAX_DPI) {
+    throw new Error(ctx.t("main.engineBadArguments"));
+  }
   const scale = dpi / 72;
   const doc = ctx.d();
+
+  // Validate pre-allocation pixel budget before creating any MuPDF Pixmap (H3).
+  const boundsPage = doc.loadPage(index);
+  let bounds: [number, number, number, number];
+  try {
+    bounds = boundsPage.getBounds() as [number, number, number, number];
+  } finally {
+    boundsPage.destroy();
+  }
+  assertPageRenderBudget(bounds, scale, OCR_MAX_PIXELS, MAX_PIXMAP_DIM, ctx.lang);
 
   let orientedDeg: QuarterTurn = 0;
   if (cleanup && opts.detectOrientation) {

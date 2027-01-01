@@ -36,11 +36,15 @@ export function useDocumentState() {
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [scanned, setScanned] = useState<number[]>([]);
   const [ocrProgress, setOcrProgress] = useState<{ done: number; total: number } | null>(null);
+  const [ocrDocId, setOcrDocId] = useState<number | null>(null);
+  const [ocrLabel, setOcrLabel] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const viewportWidth = useRef(1000);
   const toastTimer = useRef<number>(0);
   const docRef = useRef<OpenDoc | null>(null);
   docRef.current = doc;
+  const ocrDocIdRef = useRef<number | null>(null);
+  ocrDocIdRef.current = ocrDocId;
   const tabsRef = useRef<TabItem[]>([]);
   tabsRef.current = tabs;
   // the state of the front tab, to keep it when switching tabs
@@ -106,6 +110,11 @@ export function useDocumentState() {
     setScanned,
     ocrProgress,
     setOcrProgress,
+    ocrDocId,
+    setOcrDocId,
+    ocrDocIdRef,
+    ocrLabel,
+    setOcrLabel,
     dialog,
     setDialog,
     viewportWidth,
