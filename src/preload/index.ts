@@ -26,6 +26,23 @@ export interface RecoveryMeta {
   /** True for a draft saved by version 1.0.2 (`tab_<n>` id). */
   isLegacy: boolean;
 }
+export interface RecoveryWriteDraftRequest {
+  docId: number;
+  id: string;
+  name: string;
+  origPath: string | null;
+}
+export type RecoveryWriteDraftResult = { status: "saved" | "too-large" | "failed"; bytes?: number };
+export interface RecoveryAdoptRequest {
+  oldId: string;
+  newId: string;
+  name: string;
+  origPath: string | null;
+}
+export interface EngineCallMeta {
+  priority?: "urgent" | "interactive" | "normal" | "background";
+  cancelKey?: string;
+}
 export type { PrinterInfo, PrintJobOptions };
 
 const on = <T>(channel: string, cb: (v: T) => void) => {
@@ -43,6 +60,15 @@ const api = {
     method: N,
     ...args: EngineActionArgs<N>
   ): Promise<EngineActionResult<N>> => ipcRenderer.invoke("engine", doc, method, args),
+  /** Call to the engine with optional scheduler metadata (priority / cancelKey). */
+  engineWithMeta: <N extends RendererActionName>(
+    doc: number,
+    method: N,
+    args: EngineActionArgs<N>,
+    meta?: EngineCallMeta,
+  ): Promise<EngineActionResult<N>> => ipcRenderer.invoke("engine", doc, method, args, meta),
+  /** Cancels any queued or in-flight engine call tagged with `cancelKey`. */
+  cancelEngineKey: (cancelKey: string): Promise<void> => ipcRenderer.invoke("engine-cancel-key", cancelKey),
   openDialog: (opts?: {
     title?: string;
     images?: boolean;
@@ -70,6 +96,9 @@ const api = {
   recoveryList: (): Promise<RecoveryMeta[]> => ipcRenderer.invoke("recovery-list"),
   recoverySave: (entry: { id: string; name: string; origPath: string | null; bytes: Uint8Array }): Promise<boolean> =>
     ipcRenderer.invoke("recovery-save", entry),
+  recoveryWriteDraft: (req: RecoveryWriteDraftRequest): Promise<RecoveryWriteDraftResult> =>
+    ipcRenderer.invoke("recovery-write-draft", req),
+  recoveryAdopt: (req: RecoveryAdoptRequest): Promise<boolean> => ipcRenderer.invoke("recovery-adopt", req),
   recoveryLoad: (id: string): Promise<{ name: string; origPath: string | null; bytes: Uint8Array } | null> =>
     ipcRenderer.invoke("recovery-load", id),
   recoveryDelete: (id: string): Promise<boolean> => ipcRenderer.invoke("recovery-delete", id),
@@ -87,7 +116,10 @@ const api = {
   /** Path on disk of a file dragged to the window ("" if it does not come from the disk). */
   pathForFile: (file: File): string => {
     try {
-      return webUtils.getPathForFile(file);
+      const p = webUtils.getPathForFile(file);
+      // Only Chromium's native OS File objects return a non-empty path here; notify main privately.
+      if (p) ipcRenderer.send("allow-dropped-path", p);
+      return p;
     } catch {
       return "";
     }

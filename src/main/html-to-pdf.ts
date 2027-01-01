@@ -8,6 +8,7 @@ import { valid } from "./file-call-check.ts";
 import { checkPath } from "./ipc-args.ts";
 import { curLang, mt } from "./main-state.ts";
 import { markdownToHtml } from "./markdown.ts";
+import { pathAuth } from "./path-auth.ts";
 import { isFromMainWindow } from "./window.ts";
 import {
   CONVERT_FOLDER_PREFIX,
@@ -45,6 +46,7 @@ export function registerConvertChannel(): void {
     async (e, opts: { path?: unknown; pageSize?: unknown; landscape?: unknown } | null) => {
       if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
       const srcPath = valid(checkPath(opts?.path));
+      if (!pathAuth.isAllowed(srcPath, "read")) throw new Error(mt("main.badPath"));
       const release = convertGate.acquire();
       if (!release) throw new Error(mt("main.engineBadArguments"));
       const ext = extname(srcPath).toLowerCase();

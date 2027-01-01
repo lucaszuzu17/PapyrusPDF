@@ -5,6 +5,7 @@ import { callEngine } from "./engine-thread.ts";
 import { valid } from "./file-call-check.ts";
 import { checkExternalUrl, checkPath } from "./ipc-args.ts";
 import { mt, state, testHook } from "./main-state.ts";
+import { pathAuth } from "./path-auth.ts";
 import { isTrustedMainSender } from "./window-policy.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -130,7 +131,9 @@ export function registerWindowChannels(): void {
 
   ipcMain.handle("show-in-folder", (e, path: unknown) => {
     if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
-    shell.showItemInFolder(valid(checkPath(path)));
+    const target = valid(checkPath(path));
+    if (!pathAuth.canShowInFolder(target)) throw new Error(mt("main.badPath"));
+    shell.showItemInFolder(target);
   });
   ipcMain.handle("open-external", (e, url: unknown) => {
     if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));

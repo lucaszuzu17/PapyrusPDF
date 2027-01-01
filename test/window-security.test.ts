@@ -86,9 +86,19 @@ test("main process enforces offline requests, denies unexpected permissions and 
   assert.match(mainWin, /setWindowOpenHandler\(\(\) => \(\{ action: "deny" \}\)\)/);
   assert.match(mainWin, /will-redirect/);
   assert.match(mainWin, /checkExternalUrl/);
+  assert.match(mainWin, /pathAuth\.canShowInFolder/);
+
+  const convert = read("src/main/html-to-pdf.ts");
+  assert.match(convert, /pathAuth\.isAllowed/);
 
   const html = read("src/renderer/index.html");
   assert.match(html, /object-src 'none'/);
   assert.match(html, /base-uri 'none'/);
   assert.match(html, /form-action 'none'/);
+
+  const sysChannels = read("src/main/system-channels.ts");
+  assert.equal([...sysChannels.matchAll(/isFromMainWindow\(/g)].length, 3, "every system channel validates sender");
+  const preload = read("src/preload/index.ts");
+  assert.match(preload, /webUtils\.getPathForFile/);
+  assert.doesNotMatch(preload, /allowDroppedPath\s*:/, "dropped-path channel is private to pathForFile");
 });
