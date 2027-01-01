@@ -506,6 +506,25 @@ test("createOcrPool is lazy, runs 2 workers in parallel, cancels under 300 ms, a
     // 4. Subsequent non-cancelled job succeeds after cancellation
     const after = await run("job-after");
     assert.match(after.words.map((w) => w.text).join(" "), /Parallel OCR pool/i);
+
+    // 5. Regression (#66): cancel mid-ONNX run followed immediately by dispose() exits cleanly without aborting host
+    const denseLines: LineSpec[] = Array.from({ length: 14 }, (_, i) => ({
+      text: `Shutdown stress line ${i + 1}: verifying native ORT release after cancel`,
+      x: 45,
+      y: 780 - i * 44,
+      size: 12,
+    }));
+    const dense = renderLinesRgb(denseLines, 240);
+    const densePrep = preprocessPixelsForOcr(dense.pixels, dense.w, dense.h, 3, false, false);
+    const mid1 = pool.recognizeRgb("job-term", densePrep.gray, densePrep.width, densePrep.height, 1, recOpts);
+    const mid2 = pool.recognizeRgb("job-term", densePrep.gray, densePrep.width, densePrep.height, 1, recOpts);
+    await new Promise((r) => setTimeout(r, 80));
+    pool.cancel("job-term");
+    await assert.rejects(() => mid1, isOcrCancelled);
+    await assert.rejects(() => mid2, isOcrCancelled);
+    const tDisp = performance.now();
+    await pool.dispose();
+    assert.ok(performance.now() - tDisp < 3000, "graceful dispose completed within timeout");
   } finally {
     await pool.dispose();
     assert.deepEqual(pool.stats(), { activeWorkers: 0, queuedJobs: 0 }, "dispose terminated all workers");

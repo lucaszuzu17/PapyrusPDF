@@ -2,7 +2,11 @@
 // EngineContext revision invalidation, Type 3 shared font scanning, and system font caching.
 // node --test test/render-cache.test.ts
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { Worker } from "node:worker_threads";
 import type { EngineContext } from "../src/engine/context.ts";
 import { mupdf, PdfEngine } from "../src/engine/core.ts";
 import { searchAsync } from "../src/engine/topics/render-text.ts";
@@ -299,4 +303,77 @@ test("system-fonts deduplicates subsetted font names onto one cached file buffer
   assert.ok(stats.bytes > 0 && stats.bytes <= stats.maxBytes);
   clearSystemFontCache();
   assert.equal(systemFontCacheStats().bytes, 0);
+});
+
+function hugePagePdf(): Uint8Array {
+  const doc = new mupdf.PDFDocument();
+  const page = doc.addPage([0, 0, 14_400, 14_400], 0, doc.newDictionary(), "");
+  doc.insertPage(-1, page);
+  const buf = doc.saveToBuffer("");
+  const out = new Uint8Array(buf.asUint8Array());
+  buf.destroy();
+  doc.destroy();
+  return out;
+}
+
+test("engine-worker propagates non-cancel OCR errors and shuts down cleanly after OCR cancellation", async () => {
+  const cacheDir = mkdtempSync(join(tmpdir(), "papyrus-worker-test-"));
+  const worker = new Worker(new URL("../src/main/engine-worker.ts", import.meta.url), {
+    workerData: { ocrCache: cacheDir },
+  });
+  type Reply = { event?: string; id: number; result?: unknown; error?: string; refused?: string };
+  const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  let seq = 0;
+  worker.on("message", (msg: Reply) => {
+    if (msg.event) return;
+    const w = waiting.get(msg.id);
+    if (!w) return;
+    waiting.delete(msg.id);
+    if (msg.error) w.reject(new Error(msg.error));
+    else if (msg.refused) w.reject(new Error(msg.refused));
+    else w.resolve(msg.result);
+  });
+  const call = (doc: number, method: string, ...args: unknown[]) =>
+    new Promise<unknown>((resolve, reject) => {
+      const id = ++seq;
+      waiting.set(id, { resolve, reject });
+      worker.postMessage({ id, doc, caller: "renderer", lang: "en", method, args });
+    });
+
+  try {
+    // Regression #65: non-cancel OCR error (pixmap budget exceeded) must reject instead of returning cancelled: true.
+    await call(1, "open", hugePagePdf(), "huge");
+    await assert.rejects(call(1, "ocrPages", [0], 300, "eng", "neural", true), /40 MP|16384|invalid/i);
+
+    // Regression #66: cancelOcr followed immediately by graceful shutdown ack + terminate exits cleanly.
+    const scannedBuf = new mupdf.Buffer();
+    const writer = new mupdf.DocumentWriter(scannedBuf, "pdf", "");
+    const helv = new mupdf.Font("Helvetica");
+    for (let p = 0; p < 4; p++) {
+      const dev = writer.beginPage([0, 0, 595, 842]);
+      const t = new mupdf.Text();
+      t.showString(helv, [16, 0, 0, -16, 72, 120], `Shutdown test page ${p + 1}`);
+      dev.fillText(t, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, [0, 0, 0], 1);
+      writer.endPage();
+    }
+    writer.close();
+    const pdf4 = new Uint8Array(scannedBuf.asUint8Array());
+    scannedBuf.destroy();
+
+    await call(2, "open", pdf4, "scan4");
+    const pOcr = call(2, "ocrPages", [0, 1, 2, 3], 150, "eng", "neural", true);
+    await new Promise((r) => setTimeout(r, 150));
+    await call(2, "cancelOcr");
+    await pOcr;
+
+    const shutdownId = ++seq;
+    const shutdownAck = new Promise<unknown>((resolve, reject) => {
+      waiting.set(shutdownId, { resolve, reject });
+      worker.postMessage({ type: "shutdown", id: shutdownId });
+    });
+    assert.equal(await shutdownAck, true);
+  } finally {
+    await worker.terminate();
+    rmSync(cacheDir, { recursive: true, force: true });
+  }
 });

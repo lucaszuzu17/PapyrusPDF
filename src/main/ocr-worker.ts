@@ -105,9 +105,12 @@ if (parentPort) {
     }
 
     if (msg.type === "dispose") {
-      const waitBoth = Promise.all([recTail, oriTail]).then(async () => {
-        await manager.dispose(msg.slot);
-        if (msg.id !== undefined) port.postMessage({ id: msg.id, ok: true } satisfies OcrWorkerResponse);
+      const waitBoth = Promise.allSettled([recTail, oriTail]).then(async () => {
+        try {
+          await manager.dispose(msg.slot);
+        } finally {
+          if (msg.id !== undefined) port.postMessage({ id: msg.id, ok: true } satisfies OcrWorkerResponse);
+        }
       });
       recTail = waitBoth;
       oriTail = waitBoth;

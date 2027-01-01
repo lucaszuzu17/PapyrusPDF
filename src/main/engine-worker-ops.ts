@@ -217,8 +217,9 @@ export function createWorkerOps(runtime: WorkerRuntime) {
       }
       if (isCancelled()) cancelled = true;
     } catch (err) {
+      const wasCancelled = isOcrCancelled(err) || err instanceof OcrCancelledError || isCancelled();
       cancelAllInFlight();
-      if (isOcrCancelled(err) || err instanceof OcrCancelledError || isCancelled()) {
+      if (wasCancelled) {
         cancelled = true;
       } else {
         throw err;

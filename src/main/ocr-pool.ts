@@ -122,6 +122,7 @@ export function createOcrPool(opts: OcrPoolOptions): OcrPool {
   let nextJobNum = 1;
   let oriCursor = 0;
   let disposed = false;
+  let disposePromise: Promise<void> | null = null;
 
   const numericJobId = (jobId: string): number => {
     let n = jobNumbers.get(jobId);
@@ -152,13 +153,44 @@ export function createOcrPool(opts: OcrPoolOptions): OcrPool {
     slot.inFlightOri = 0;
   };
 
+  /** Sends `{ type: "dispose", id }` and waits for the worker's ack (bounded) before terminating native ORT threads. */
+  const gracefulTerminate = async (slot: WorkerSlot, timeoutMs = 10_000): Promise<void> => {
+    const disposeId = nextReqId++;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        slot.worker.off("message", onMsg);
+        slot.worker.off("exit", done);
+        slot.worker.off("error", done);
+        resolve();
+      };
+      const onMsg = (msg: OcrWorkerResponse) => {
+        if (msg && msg.id === disposeId) done();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      timer.unref?.();
+      slot.worker.on("message", onMsg);
+      slot.worker.once("exit", done);
+      slot.worker.once("error", done);
+      try {
+        slot.worker.postMessage({ type: "dispose", id: disposeId } satisfies OcrWorkerRequest);
+      } catch {
+        done();
+      }
+    });
+    await slot.worker.terminate().catch(() => {});
+  };
+
   const scheduleWorkerIdle = (slot: WorkerSlot) => {
     clearIdleTimer(slot);
     if (idleMs <= 0 || disposed || slot.busyRec || slot.inFlightOri > 0) return;
     slot.idleTimer = setTimeout(() => {
       if (slot.busyRec || slot.inFlightOri > 0 || !slots.includes(slot)) return;
       removeSlot(slot);
-      void slot.worker.terminate().catch(() => {});
+      void gracefulTerminate(slot);
     }, idleMs);
     slot.idleTimer.unref?.();
   };
@@ -400,24 +432,28 @@ export function createOcrPool(opts: OcrPoolOptions): OcrPool {
     }
   };
 
-  const dispose = async (): Promise<void> => {
-    if (disposed) return;
+  const dispose = (): Promise<void> => {
+    if (disposePromise) return disposePromise;
     disposed = true;
     while (recQueue.length > 0) recQueue.shift()!.reject(new OcrCancelledError());
     const live = [...slots];
-    for (const slot of live) removeSlot(slot, new OcrCancelledError());
-    await Promise.all(
-      live.map(async (slot) => {
+    const activeJobNums = [...jobNumbers.values()];
+    for (const slot of live) {
+      // Cancel all tracked jobs first so any in-flight ONNX recognition stops at the next batch boundary.
+      for (const numJobId of activeJobNums) {
         try {
-          slot.worker.postMessage({ type: "dispose" } satisfies OcrWorkerRequest);
+          slot.worker.postMessage({ type: "cancel", jobId: numJobId } satisfies OcrWorkerRequest);
         } catch {
           /* ignore if worker already closed */
         }
-        await slot.worker.terminate().catch(() => {});
-      }),
-    );
-    jobNumbers.clear();
-    cancelledJobs.clear();
+      }
+      removeSlot(slot, new OcrCancelledError());
+    }
+    disposePromise = Promise.all(live.map((slot) => gracefulTerminate(slot))).then(() => {
+      jobNumbers.clear();
+      cancelledJobs.clear();
+    });
+    return disposePromise;
   };
 
   const stats = (): OcrPoolStats => ({

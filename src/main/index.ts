@@ -97,10 +97,24 @@ if (first) {
     cleanPrintLeftovers();
     cleanConvertLeftovers();
   });
+  let quitting = false;
+  let engineStopped = false;
+  const quitGracefully = () => {
+    if (quitting) return;
+    quitting = true;
+    void stopEngine().finally(() => {
+      engineStopped = true;
+      app.quit();
+    });
+  };
+  app.on("before-quit", (e) => {
+    if (engineStopped) return;
+    e.preventDefault();
+    quitGracefully();
+  });
   app.on("window-all-closed", () => {
     // Clean exit: remove only this session's recovery drafts; an earlier session's unrestored drafts stay (R1).
     cleanExit();
-    stopEngine();
-    app.quit();
+    quitGracefully();
   });
 }

@@ -31,7 +31,8 @@ type CallMessage = {
   meta?: EngineCallMeta;
 };
 type CancelKeyMessage = { type: "cancelKey"; cancelKey: string };
-type IncomingMessage = CallMessage | CancelKeyMessage;
+type ShutdownMessage = { type: "shutdown"; id: number };
+type IncomingMessage = CallMessage | CancelKeyMessage | ShutdownMessage;
 
 /** One engine per tab. Tab 0 exists from the start (used before any document is open). */
 const engines = new Map<number, PdfEngine>();
@@ -251,6 +252,27 @@ parentPort!.on("close", () => {
 parentPort!.on("message", (msg: IncomingMessage) => {
   if (msg.type === "cancelKey") {
     scheduler.cancelByKey(msg.cancelKey);
+    return;
+  }
+
+  if (msg.type === "shutdown") {
+    void (async () => {
+      try {
+        for (const docId of [...engines.keys()]) {
+          ops.cancelOcrForDoc(docId);
+          scheduler.cancelDoc(docId);
+        }
+        await ops.disposePool();
+        for (const [docId, eng] of engines) {
+          eng.close();
+          renderCache.invalidateDoc(docId);
+        }
+        engines.clear();
+        renderCache.clear();
+      } finally {
+        parentPort!.postMessage({ id: msg.id, result: true });
+      }
+    })();
     return;
   }
 

@@ -30,6 +30,7 @@ const REFUSAL_MESSAGES: Record<EngineRefusal, I18nKey> = {
 const refusalError = (refused: EngineRefusal) => new Error(mt(REFUSAL_MESSAGES[refused]));
 // If the engine thread crashes, whoever was waiting for an answer is told (instead of spinning forever).
 let engineDead: string | null = null;
+let stopPromise: Promise<void> | null = null;
 const engineFailed = (why: unknown) => {
   if (why) console.error("[engine]", why);
   engineDead = mt("main.engineDead");
@@ -96,7 +97,46 @@ export function startEngine(first: boolean): void {
   worker?.on("error", engineFailed);
   worker?.on("exit", () => engineFailed(null));
 }
-export const stopEngine = () => worker?.terminate();
+/**
+ * Gracefully shuts down the engine worker (cancelling OCR and letting child ONNX workers release
+ * native resources cleanly) with a bounded fallback timeout before terminating the thread.
+ */
+export function stopEngine(timeoutMs = 10_000): Promise<void> {
+  if (stopPromise) return stopPromise;
+  const active = worker;
+  if (!active) return Promise.resolve();
+  stopPromise = (async () => {
+    try {
+      if (!engineDead) {
+        const id = ++seq;
+        const ack = new Promise<void>((resolve) => {
+          waiting.set(id, {
+            resolve: () => resolve(),
+            reject: () => resolve(),
+          });
+        });
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const fallback = new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, Math.max(0, timeoutMs));
+          timer.unref?.();
+        });
+        try {
+          active.postMessage({ type: "shutdown", id });
+          await Promise.race([ack, fallback]);
+        } catch {
+          /* worker already closed */
+        } finally {
+          if (timer) clearTimeout(timer);
+          waiting.delete(id);
+        }
+      }
+    } finally {
+      worker = null;
+      await active.terminate().catch(() => {});
+    }
+  })();
+  return stopPromise;
+}
 
 /** Cancels any queued or in-flight engine call tagged with `cancelKey`. */
 export function cancelEngineKey(cancelKey: string): void {
