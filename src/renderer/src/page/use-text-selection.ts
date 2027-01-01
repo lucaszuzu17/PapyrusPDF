@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { engine, type Point, type Quad, type TextBlock, type TextLine } from "../api.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { engine, engineAt, type Point, type Quad, type TextBlock, type TextLine } from "../api.ts";
 import type { RGB } from "../state.tsx";
 import { qbox } from "./page-geometry.ts";
 import { type App, type FlatChar, TEXT_TOOLS } from "./page-types.ts";
@@ -7,28 +7,42 @@ import { type App, type FlatChar, TEXT_TOOLS } from "./page-types.ts";
 /** The page's text, and the part of it that is selected. */
 export function useTextSelection(app: App, index: number, visible: boolean) {
   const { tool, doc } = app;
+  const docId = doc?.id ?? 0;
   const rev = doc?.rev ?? 0;
+  const gen = doc?.gen ?? 0;
   const [blocks, setBlocks] = useState<TextBlock[] | null>(null);
   const [sel, setSel] = useState<[number, number] | null>(null);
+  const tokenRef = useRef({ docId, rev, gen, index });
+  tokenRef.current = { docId, rev, gen, index };
 
   const needsText = TEXT_TOOLS.includes(tool);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `rev` is a deliberate trigger: the page text and selection are dropped each time the document changes.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `docId`, `rev` and `gen` are deliberate triggers: text and selection reset whenever the document or its revision changes.
   useEffect(() => {
     setBlocks(null);
     setSel(null);
-  }, [rev]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `rev` is a deliberate trigger: the page text is reloaded each time the document changes.
+  }, [docId, rev, gen]);
+
+  // Drop cached text blocks when scrolled offscreen with no active selection to bound memory.
   useEffect(() => {
-    if (!visible || !needsText || blocks) return;
+    if (!visible && !sel && blocks !== null) setBlocks(null);
+  }, [visible, sel, blocks]);
+
+  useEffect(() => {
+    if (!visible || !needsText || !doc || blocks) return;
     let dead = false;
-    engine
+    engineAt(docId)
       .pageText(index)
-      .then((b) => !dead && setBlocks(b))
+      .then((b) => {
+        if (dead) return;
+        const cur = tokenRef.current;
+        if (cur.docId !== docId || cur.rev !== rev || cur.gen !== gen || cur.index !== index) return;
+        setBlocks(b);
+      })
       .catch(() => {});
     return () => {
       dead = true;
     };
-  }, [visible, needsText, blocks, index, rev]);
+  }, [visible, needsText, blocks, index, docId, rev, gen, doc]);
 
   const flat = useMemo<FlatChar[]>(
     () =>

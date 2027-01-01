@@ -1,10 +1,10 @@
 // One page: image rendered by the engine + interaction layer on top.
-import { useEffect, useRef, useState } from "react";
-import { engine, type PageInfo, type Point, type Rect } from "./api.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { engine, type PageInfo, type Point, type Quad, type Rect } from "./api.ts";
 import { Icon } from "./icons.tsx";
+import { formatMeasure } from "./page/edit-text.ts";
 import { Field } from "./page/Field.tsx";
 import { InlineEditor } from "./page/InlineEditor.tsx";
-import { formatMeasure } from "./page/edit-text.ts";
 import { norm, qbox, rgbCss } from "./page/page-geometry.ts";
 import { DRAG_TOOLS, type EditingState } from "./page/page-types.ts";
 import { placingTools } from "./page/placing-tools.ts";
@@ -14,7 +14,25 @@ import { usePointerTools } from "./page/use-pointer-tools.ts";
 import { useTextSelection } from "./page/use-text-selection.ts";
 import { useApp } from "./state.tsx";
 
-export function PageView({ index, info, visible }: { index: number; info: PageInfo; visible: boolean }) {
+export interface IndexedSearchHit {
+  readonly i: number;
+  readonly page: number;
+  readonly quads: Quad[];
+}
+
+export function PageView({
+  index,
+  info,
+  visible,
+  hits: providedHits,
+  onPinChange,
+}: {
+  index: number;
+  info: PageInfo;
+  visible: boolean;
+  hits?: readonly IndexedSearchHit[];
+  onPinChange?: (page: number, pinned: boolean) => void;
+}) {
   const app = useApp();
   const { zoom, tool } = app;
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -23,6 +41,7 @@ export function PageView({ index, info, visible }: { index: number; info: PageIn
   const [editing, setEditing] = useState<EditingState | null>(null);
   const [freeText, setFreeText] = useState<{ rect: Rect; text: string } | null>(null);
   const [measured, setMeasured] = useState<{ a: Point; b: Point } | null>(null);
+  const [hasFocus, setHasFocus] = useState(false);
 
   const W = info.width * zoom,
     H = info.height * zoom;
@@ -75,7 +94,22 @@ export function PageView({ index, info, visible }: { index: number; info: PageIn
 
   usePageKeys(app, index, selAnnot, setSelAnnot, range, selectedText);
 
-  const hits = app.search.hits.map((h, i) => ({ ...h, i })).filter((h) => h.page === index);
+  const isPinned = Boolean(editing || freeText || sel || selAnnot !== null || drag || ink || measured || hasFocus);
+  useEffect(() => {
+    onPinChange?.(index, isPinned);
+  }, [onPinChange, index, isPinned]);
+  useEffect(() => () => onPinChange?.(index, false), [onPinChange, index]);
+
+  const fallbackHits = useMemo(() => {
+    if (providedHits !== undefined) return providedHits;
+    const out: IndexedSearchHit[] = [];
+    for (let i = 0; i < app.search.hits.length; i++) {
+      const h = app.search.hits[i];
+      if (h.page === index) out.push({ i, page: h.page, quads: h.quads });
+    }
+    return out;
+  }, [providedHits, app.search.hits, index]);
+  const hits = providedHits ?? fallbackHits;
   const box = (r: Rect, extra: Record<string, string | number> = {}) => {
     const [x, y] = toPx(r[0], r[1]);
     return { left: x, top: y, width: (r[2] - r[0]) * zoom, height: (r[3] - r[1]) * zoom, ...extra };
@@ -96,7 +130,15 @@ export function PageView({ index, info, visible }: { index: number; info: PageIn
   const pageClass = app.readMode === "normal" ? "page" : `page rm-${app.readMode}`;
 
   return (
-    <div className={pageClass} style={{ width: W, height: H }} data-page={index}>
+    <div
+      className={pageClass}
+      style={{ width: W, height: H }}
+      data-page={index}
+      onFocusCapture={() => setHasFocus(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHasFocus(false);
+      }}
+    >
       <canvas ref={canvas} style={{ width: W, height: H }} />
       {!rendered && <div className="page-loading">{app.t("pv.loadingPage", { n: index + 1 })}</div>}
       <div
