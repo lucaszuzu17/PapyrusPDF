@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Checked, checkBytes, checkJoin, checkPath, type FileCallProblem } from "../src/main/ipc-args.ts";
+import {
+  type Checked,
+  checkBytes,
+  checkExternalUrl,
+  checkJoin,
+  checkPath,
+  type FileCallProblem,
+} from "../src/main/ipc-args.ts";
 import { sourceFiles } from "./source-files.ts";
 
 const problemOf = (result: Checked<unknown>): FileCallProblem | null => (result.ok ? null : result.problem);
@@ -23,9 +30,38 @@ test("empty, relative, NUL and device paths are refused (R5)", () => {
     "\\\\?\\GLOBALROOT\\Device\\x",
     "\\\\?\\UNC\\.\\pipe",
     "\\\\server",
+    "C:\\docs\\CON",
+    "C:\\docs\\con.pdf",
+    "C:\\docs\\NUL.txt",
+    "C:\\docs\\PRN\\a.pdf",
+    "C:\\docs\\AUX.pdf",
+    "C:\\docs\\COM1",
+    "C:\\docs\\LPT9.pdf",
+    "\\\\server\\share\\nul.pdf",
   ];
   for (const path of bad) assert.equal(problemOf(checkPath(path)), "badPath", JSON.stringify(path));
   assert.equal(problemOf(checkJoin(["C:\\out", "..\\..\\Windows\\a.pdf"])), "outsideFolder");
+});
+
+test("H4: checkExternalUrl allows only well-formed http, https and mailto URLs", () => {
+  for (const ok of ["https://example.com/path?a=1", "http://example.org", "mailto:user@example.com"]) {
+    assert.equal(checkExternalUrl(ok), ok, ok);
+  }
+  const bad = [
+    "",
+    "   ",
+    "javascript:alert(1)",
+    "file:///C:/Windows/win.ini",
+    "ms-settings:defaultapps",
+    "https://example.com/\nnewline",
+    "http://",
+    "mailto:",
+    null,
+    undefined,
+    123,
+    {},
+  ];
+  for (const value of bad) assert.equal(checkExternalUrl(value), null, String(value));
 });
 
 test("full paths on a drive and on a network share pass unchanged", () => {
@@ -91,15 +127,16 @@ test("every file call in the main process goes through the checks", () => {
     return source.slice(start, end === -1 ? undefined : end);
   };
   const checks: Record<string, string[]> = {
-    "read-file": ["checkPath("],
-    "write-file": ["checkPath(", "checkBytes("],
-    "check-writable": ["checkPath("],
-    "join-path": ["checkJoin("],
-    "show-in-folder": ["checkPath("],
-    "convert-to-pdf": ["checkPath("],
-    "recent-add": ["checkPath("],
-    "recent-page": ["checkPath("],
-    "recent-remove": ["checkPath("],
+    "read-file": ["isFromMainWindow(", "checkPath(", "pathAuth.isAllowed("],
+    "write-file": ["isFromMainWindow(", "checkPath(", "checkBytes(", "pathAuth.isAllowed(", "fh.sync()"],
+    "check-writable": ["isFromMainWindow(", "checkPath(", "pathAuth.isAllowed("],
+    "join-path": ["isFromMainWindow(", "checkJoin("],
+    "show-in-folder": ["isFromMainWindow(", "checkPath("],
+    "convert-to-pdf": ["isFromMainWindow(", "checkPath("],
+    "recent-add": ["isFromMainWindow(", "checkPath(", "pathAuth.isAllowed("],
+    "recent-page": ["isFromMainWindow(", "checkPath("],
+    "recent-remove": ["isFromMainWindow(", "checkPath("],
+    "allow-dropped-path": ["isFromMainWindow(", "checkPath(", "pathAuth.allowFile("],
   };
   for (const [channel, needed] of Object.entries(checks)) {
     for (const check of needed) assert.ok(handlerOf(channel).includes(check), `${channel} must call ${check})`);

@@ -25,6 +25,18 @@ const isString: ArgCheck = (value) => typeof value === "string";
 const isBoolean: ArgCheck = (value) => typeof value === "boolean";
 const isFiniteNumber: ArgCheck = (value) => typeof value === "number" && Number.isFinite(value);
 const isPositive: ArgCheck = (value) => typeof value === "number" && Number.isFinite(value) && value > 0;
+// Pre-allocation upper bounds mirroring src/engine/render-limits.ts (no runtime engine import in src/shared).
+const MAX_RENDER_SCALE = 32;
+const MAX_DPI = 1200;
+const MAX_RASTERIZE_DPI = 600;
+const isBoundedPositive =
+  (max: number): ArgCheck =>
+  (value) =>
+    isPositive(value) && (value as number) <= max;
+const isRenderScale = isBoundedPositive(MAX_RENDER_SCALE);
+const isDpi = isBoundedPositive(MAX_DPI);
+const isRasterizeDpi: ArgCheck = (value) =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_RASTERIZE_DPI;
 /** A page number (from 0), an object id or a position: a whole number, not negative. */
 const isIndex: ArgCheck = (value) => Number.isSafeInteger(value) && (value as number) >= 0;
 /** Where pages are inserted: a position, or -1 for the end. */
@@ -165,7 +177,8 @@ export interface WorkerActions {
     langs?: string,
     quality?: "neural" | "best" | "fast",
     cleanup?: boolean,
-  ): { words: number; deskewed: number; enhanced: number; oriented: number; info: DocInfo };
+  ): { words: number; deskewed: number; enhanced: number; oriented: number; info: DocInfo; cancelled?: boolean };
+  cancelOcr(): boolean;
   exportImages(dir: string, base: string, pages: number[], dpi: number, format: "png" | "jpg"): string[];
   saveDocx(path: string): number;
   saveText(path: string): number;
@@ -183,6 +196,7 @@ export interface WorkerActions {
     pages?: number[],
     opts?: { forceImage?: boolean; autoRotate?: boolean; includeAnnots?: boolean; grayscale?: boolean },
   ): PrintSheetInfo[];
+  writeRecoveryDraft(tmpPath: string, maxBytes?: number): { status: "saved" | "too-large"; bytes: number };
 }
 
 export const ENGINE_ACTIONS = {
@@ -204,7 +218,7 @@ export const ENGINE_ACTIONS = {
   redo: action(),
   dispose: action(),
   // view and search
-  render: action(isIndex, isPositive),
+  render: action(isIndex, isRenderScale),
   pageText: action(isIndex),
   search: action(isString),
   layers: action(),
@@ -282,8 +296,8 @@ export const ENGINE_ACTIONS = {
   // images
   imagesToPdf: action(listOf(isBytes), optional(isImageOptions), optional(isString)),
   insertImages: action(listOf(isBytes), isInsertPosition, optional(isImageOptions)),
-  pageImage: action(isIndex, isPositive, isImageFormat),
-  exportImages: action(isAbsoluteFilePath, isFileName, isPages, isPositive, isImageFormat),
+  pageImage: action(isIndex, isDpi, isImageFormat),
+  exportImages: action(isAbsoluteFilePath, isFileName, isPages, isDpi, isImageFormat),
   // attachments
   attachments: action(),
   getAttachmentData: action(isString),
@@ -296,7 +310,7 @@ export const ENGINE_ACTIONS = {
       ownerPassword: optional(isString),
       permissions: shape({ print: isBoolean, copy: isBoolean, edit: isBoolean, annotate: isBoolean }),
       recipient: optional(isString),
-      imageOnly: optional(isFiniteNumber),
+      imageOnly: optional(isRasterizeDpi),
     }),
   ),
   exportUnprotected: action(),
@@ -320,7 +334,8 @@ export const ENGINE_ACTIONS = {
   saveCsv: action(isAbsoluteFilePath),
   // OCR
   scannedPages: action(),
-  ocrPages: action(isPages, optional(isPositive), optional(isString), optional(isOcrQuality), optional(isBoolean)),
+  ocrPages: action(isPages, optional(isDpi), optional(isString), optional(isOcrQuality), optional(isBoolean)),
+  cancelOcr: action(),
   // batch
   batchProcess: action(
     listOf(isAbsoluteFilePath),
@@ -331,7 +346,7 @@ export const ENGINE_ACTIONS = {
   // print (the main process writes the sheets into a folder of its own)
   printFiles: mainAction(
     isAbsoluteFilePath,
-    isPositive,
+    isDpi,
     optional(isPages),
     optional(
       shape({
@@ -342,6 +357,8 @@ export const ENGINE_ACTIONS = {
       }),
     ),
   ),
+  // crash recovery (worker writes directly to a main-owned temp file without bouncing bytes through renderer IPC)
+  writeRecoveryDraft: mainAction(isAbsoluteFilePath, optional(isPositive)),
 } as const satisfies Record<keyof WorkerActions, EngineAction<EngineCaller>> &
   Partial<Record<keyof PdfEngine, EngineAction<EngineCaller>>>;
 
@@ -366,6 +383,11 @@ export const EXCLUDED_ENGINE_METHODS = {
   exportDocx: "takes a progress function; `saveDocx` calls it",
   printSvg: "`printFiles` calls it",
   printImage: "`printFiles` calls it",
+  revisionState: "used inside the worker to key the render cache",
+  writeRecoveryDraftToFile: "`writeRecoveryDraft` calls it",
+  searchAsync: "cooperative async search used inside the worker",
+  prepareOcrPage: "staged OCR used inside the worker pipeline",
+  commitOcrPage: "staged OCR used inside the worker pipeline",
 } as const satisfies Record<Exclude<keyof PdfEngine, EngineActionName>, string>;
 
 // ---------- types for the callers ----------

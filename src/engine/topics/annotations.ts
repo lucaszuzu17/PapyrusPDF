@@ -7,6 +7,7 @@ import {
 } from "../comment-summary.ts";
 import { appendContent, liveImage, n3 } from "../content.ts";
 import type { EngineContext } from "../context.ts";
+import { removeFormField } from "../forms.ts";
 import { findPatternMatches } from "../redact-patterns.ts";
 import type {
   AnnotInfo,
@@ -63,14 +64,174 @@ export function applyAllRedactions(ctx: EngineContext): { pages: number; info: D
   return { pages: pages.length, info: ctx.engine.info() };
 }
 
+function rectsIntersect(a: Rect, b: Rect): boolean {
+  const ax0 = Math.min(a[0], a[2]),
+    ay0 = Math.min(a[1], a[3]),
+    ax1 = Math.max(a[0], a[2]),
+    ay1 = Math.max(a[1], a[3]);
+  const bx0 = Math.min(b[0], b[2]),
+    by0 = Math.min(b[1], b[3]),
+    bx1 = Math.max(b[0], b[2]),
+    by1 = Math.max(b[1], b[3]);
+  return ax0 < bx1 && ax1 > bx0 && ay0 < by1 && ay1 > by0;
+}
+
+function annotRect(a: mupdf.PDFAnnotation): Rect {
+  return (a.hasRect() ? a.getRect() : a.getBounds()) as Rect;
+}
+
 function applyPageRedactionsInner(ctx: EngineContext, index: number): void {
-  const page = ctx.d().loadPage(index);
+  const doc = ctx.d();
+  const page = doc.loadPage(index);
+  const redactRects: Rect[] = [];
   const overlays: { rect: Rect; text: string }[] = [];
-  for (const a of page.getAnnotations()) {
+  const allAnnots = page.getAnnotations();
+  for (const a of allAnnots) {
     if (a.getType() !== "Redact") continue;
+    const rect = annotRect(a);
+    redactRects.push(rect);
     const txt = (a.getContents() ?? "").trim();
-    if (txt) overlays.push({ rect: (a.hasRect() ? a.getRect() : a.getBounds()) as Rect, text: txt });
+    if (txt) overlays.push({ rect, text: txt });
   }
+  if (!redactRects.length) {
+    page.destroy();
+    return;
+  }
+
+  // MuPDF's applyRedactions removes page text, image pixels, FreeText and Link, but leaves
+  // overlapping Text/Highlight/markup annotations, linked Popup annotations and AcroForm Widgets
+  // (with /V values) intact. Remove every overlapping non-Redact annotation (plus its Popup) and
+  // form field so secrets are permanently purged from the saved PDF.
+  const overlappingWidgets = new Set<number>();
+  const toDelete: mupdf.PDFAnnotation[] = [];
+  const deletedAnnotIds = new Set<number>();
+  const linkedPopupIds = new Set<number>();
+  for (const a of allAnnots) {
+    const kind = a.getType();
+    if (kind === "Redact") continue;
+    const r = annotRect(a);
+    if (!redactRects.some((red) => rectsIntersect(r, red))) continue;
+    const obj = a.getObject();
+    const id = obj.asIndirect();
+    if (kind === "Widget") {
+      if (id > 0) overlappingWidgets.add(id);
+    } else {
+      toDelete.push(a);
+      if (id > 0) deletedAnnotIds.add(id);
+      const dict = obj.resolve();
+      if (dict.isDictionary()) {
+        const popup = dict.get("Popup");
+        if (popup.isIndirect()) linkedPopupIds.add(popup.asIndirect());
+      }
+    }
+  }
+  // Also delete any Popup annotation linked to a redacted annotation (its rect is often [0,0,0,0]
+  // and its /Parent reference would otherwise keep the deleted annotation object alive across save).
+  for (const a of allAnnots) {
+    if (a.getType() !== "Popup") continue;
+    const obj = a.getObject();
+    const id = obj.asIndirect();
+    const dict = obj.resolve();
+    const parent = dict.isDictionary() ? dict.get("Parent") : null;
+    const parentId = parent?.isIndirect() ? parent.asIndirect() : -1;
+    if ((id > 0 && linkedPopupIds.has(id)) || (parentId > 0 && deletedAnnotIds.has(parentId))) {
+      toDelete.push(a);
+    }
+  }
+  for (const w of page.getWidgets()) {
+    const r = w.getRect() as Rect;
+    if (!redactRects.some((red) => rectsIntersect(r, red))) continue;
+    const id = w.getObject().asIndirect();
+    if (id > 0) overlappingWidgets.add(id);
+  }
+  for (const a of toDelete) {
+    const obj = a.getObject();
+    const dict = obj.isIndirect() ? obj.resolve() : obj;
+    if (dict.isDictionary()) {
+      const rawAction = dict.get("A");
+      if (!rawAction.isNull()) {
+        const action = rawAction.isIndirect() ? rawAction.resolve() : rawAction;
+        if (action.isDictionary()) {
+          action.delete("URI");
+          action.delete("F");
+          action.delete("D");
+        }
+      }
+      dict.delete("A");
+      dict.delete("Dest");
+      dict.delete("Contents");
+      dict.delete("RC");
+      dict.delete("Subj");
+      dict.delete("T");
+      dict.delete("Popup");
+      dict.delete("Parent");
+    }
+    try {
+      page.deleteAnnotation(a);
+    } catch {
+      /* already removed via parent/popup */
+    }
+  }
+  // Also remove overlapping Link annotations and linked Popup annotations directly via page /Annots,
+  // since MuPDF's page.getAnnotations() omits Link and Popup entries and deleting a Link without
+  // mutating its /A dictionary can leave the old URI inside a carried-over /ObjStm.
+  const pageObj = page.getObject();
+  const pageTransform = page.getTransform();
+  const rawAnnots = pageObj.get("Annots");
+  if (rawAnnots.isArray()) {
+    for (let i = rawAnnots.length - 1; i >= 0; i--) {
+      const entry = rawAnnots.get(i);
+      const id = entry.isIndirect() ? entry.asIndirect() : -1;
+      const dict = entry.isIndirect() ? entry.resolve() : entry;
+      if (!dict.isDictionary()) continue;
+      const sub = dict.get("Subtype").isName() ? dict.get("Subtype").asName() : "";
+      if (sub === "Popup") {
+        const parent = dict.get("Parent");
+        const parentId = parent.isIndirect() ? parent.asIndirect() : -1;
+        if ((id > 0 && linkedPopupIds.has(id)) || (parentId > 0 && deletedAnnotIds.has(parentId))) {
+          dict.delete("Parent");
+          dict.delete("Contents");
+          rawAnnots.delete(i);
+        }
+        continue;
+      }
+      if (sub !== "Link") continue;
+      const rObj = dict.get("Rect");
+      if (!rObj.isArray() || rObj.length < 4) continue;
+      const pdfRect: Rect = [
+        rObj.get(0).asNumber(),
+        rObj.get(1).asNumber(),
+        rObj.get(2).asNumber(),
+        rObj.get(3).asNumber(),
+      ];
+      const pageRect = mupdf.Rect.transform(pdfRect, pageTransform) as Rect;
+      if (!redactRects.some((red) => rectsIntersect(pageRect, red))) continue;
+      const rawAction = dict.get("A");
+      if (!rawAction.isNull()) {
+        const action = rawAction.isIndirect() ? rawAction.resolve() : rawAction;
+        if (action.isDictionary()) {
+          action.delete("URI");
+          action.delete("F");
+          action.delete("D");
+        }
+      }
+      dict.delete("A");
+      dict.delete("Dest");
+      dict.delete("Contents");
+      rawAnnots.delete(i);
+    }
+  }
+  for (const link of page.getLinks()) {
+    const r = link.getBounds() as Rect;
+    if (redactRects.some((red) => rectsIntersect(r, red))) {
+      try {
+        page.deleteLink(link);
+      } catch {
+        /* already removed */
+      }
+    }
+  }
+
   page.applyRedactions(
     true,
     mupdf.PDFPage.REDACT_IMAGE_PIXELS,
@@ -78,6 +239,18 @@ function applyPageRedactionsInner(ctx: EngineContext, index: number): void {
     mupdf.PDFPage.REDACT_TEXT_REMOVE,
   );
   page.destroy();
+
+  for (const id of overlappingWidgets) {
+    const ref = doc.newIndirect(id);
+    const dict = ref.resolve();
+    if (dict.isDictionary()) {
+      dict.delete("V");
+      dict.delete("AS");
+      dict.delete("AP");
+      dict.delete("Contents");
+    }
+    removeFormField(doc, index, id);
+  }
 
   if (overlays.length) {
     const fonts: Record<string, mupdf.PDFObject> = {};

@@ -2,35 +2,77 @@ import { readdirSync, rmSync, statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, ipcMain } from "electron";
+import { pathToFileURL } from "node:url";
+import { app, BrowserWindow, ipcMain, session } from "electron";
 import type { PrintSheetInfo } from "../shared/engine-actions.ts";
 import { type PrintJobOptions, resolvePrintPages } from "../shared/print-types.ts";
 import { callEngine } from "./engine-thread.ts";
-import { state, testHook } from "./main-state.ts";
+import { mt, state, testHook } from "./main-state.ts";
 import { buildPrintHtml, isPrintFolder, PRINT_FOLDER_PREFIX } from "./print-layout.ts";
+import { isFromMainWindow } from "./window.ts";
+import { createConcurrencyGate, injectPrintCsp, isAllowedConvertUrl, MAX_HIDDEN_WINDOWS } from "./window-policy.ts";
 
 // --- printing ---
 // The pages become vector SVG (or PNG when asked for / in huge scans) in a hidden window.
 // Supports the Foxit-style dialog (scale, side-by-side poster, several pages per sheet, booklet,
 // two sides, grey scale, range, subset, reverse order and direct choice of the printer).
 const printDirs = new Set<string>(); // temporary folders of the prints in progress
+const allowedPrintRoots = new Map<number, string>();
+const printGate = createConcurrencyGate(MAX_HIDDEN_WINDOWS);
+let offlinePrintSession: Electron.Session | null = null;
+
+function getOfflinePrintSession(): Electron.Session {
+  if (offlinePrintSession) return offlinePrintSession;
+  const printSes = session.fromPartition("papyrus-print-offline", { cache: false });
+  printSes.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  printSes.setPermissionCheckHandler(() => false);
+  printSes.webRequest.onBeforeRequest((details, cb) => {
+    const allowedDir = details.webContentsId !== undefined ? allowedPrintRoots.get(details.webContentsId) : undefined;
+    if (allowedDir && isAllowedConvertUrl(details.url, allowedDir)) cb({});
+    else cb({ cancel: true });
+  });
+  offlinePrintSession = printSes;
+  return printSes;
+}
+
+function lockPrintWindow(pw: BrowserWindow, dir: string, indexPath: string): number {
+  const wcId = pw.webContents.id;
+  allowedPrintRoots.set(wcId, dir);
+  const targetUrl = pathToFileURL(indexPath).href;
+  pw.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  pw.webContents.on("will-navigate", (ev, url) => {
+    if (url !== targetUrl) ev.preventDefault();
+  });
+  pw.webContents.on("will-redirect", (ev) => ev.preventDefault());
+  return wcId;
+}
 
 export function registerPrintChannel(): void {
-  ipcMain.handle("print", async (_e, doc: number, optsOrPages?: number[] | PrintJobOptions) => {
+  ipcMain.handle("print", async (e, doc: unknown, optsOrPages?: number[] | PrintJobOptions) => {
+    if (!isFromMainWindow(e) || !Number.isSafeInteger(doc) || (doc as number) < 0) {
+      throw new Error(mt("main.engineBadArguments"));
+    }
+    const release = printGate.acquire();
+    if (!release) throw new Error(mt("main.engineBadArguments"));
+    const docId = doc as number;
     const dir = await mkdtemp(join(tmpdir(), PRINT_FOLDER_PREFIX));
     printDirs.add(dir);
     let pw: BrowserWindow | null = null;
+    let wcId: number | null = null;
     try {
+      const printSes = getOfflinePrintSession();
       const isRich = !!optsOrPages && !Array.isArray(optsOrPages);
-      const info = (await callEngine("info", [], doc)) as { pageCount: number };
+      const info = (await callEngine("info", [], docId)) as { pageCount: number };
 
       if (!isRich) {
         // Legacy / E2E path (optional array of pages → native dialog or testHook.answers.printTo)
-        const pages = optsOrPages as number[] | undefined;
+        const pages = Array.isArray(optsOrPages)
+          ? optsOrPages.filter((p): p is number => Number.isSafeInteger(p) && p >= 0)
+          : undefined;
         const total = pages?.length ?? info.pageCount;
         const dpi = total > 80 ? 150 : 200;
-        const sheets = (await callEngine("printFiles", [dir, dpi, pages], doc)) as PrintSheetInfo[];
-        const html = `<!doctype html><html><head><meta charset="utf-8"><title>PapyrusPDF</title><style>
+        const sheets = (await callEngine("printFiles", [dir, dpi, pages], docId)) as PrintSheetInfo[];
+        const rawHtml = `<!doctype html><html><head><meta charset="utf-8"><title>PapyrusPDF</title><style>
 html, body { height: 100%; margin: 0; padding: 0; background: #fff; }
 .p { height: 100%; width: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; break-after: page; break-inside: avoid; }
 .p:last-child { break-after: auto; }
@@ -41,13 +83,21 @@ img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
               `<div class="p"><img src="${s.name}" style="width:${s.w.toFixed(3)}in;height:${s.h.toFixed(3)}in"></div>`,
           )
           .join("")}</body></html>`;
-        await writeFile(join(dir, "index.html"), html);
+        const indexPath = join(dir, "index.html");
+        await writeFile(indexPath, injectPrintCsp(rawHtml));
         pw = new BrowserWindow({
           show: false,
           parent: state.win ?? undefined,
-          webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+          webPreferences: {
+            session: printSes,
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+            javascript: false,
+          },
         });
-        await pw.loadFile(join(dir, "index.html"));
+        wcId = lockPrintWindow(pw, dir, indexPath);
+        await pw.loadFile(indexPath);
         if (__E2E_BUILD__ && testHook?.answers.printTo) {
           const m = 0.2;
           const pdf = await pw.webContents.printToPDF({
@@ -85,17 +135,25 @@ img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
             grayscale: opts.grayscale,
           },
         ],
-        doc,
+        docId,
       )) as PrintSheetInfo[];
 
       const { html, landscape, pageSizeMicrons } = buildPrintHtml(sheets, opts);
-      await writeFile(join(dir, "index.html"), html);
+      const indexPath = join(dir, "index.html");
+      await writeFile(indexPath, injectPrintCsp(html));
       pw = new BrowserWindow({
         show: false,
         parent: state.win ?? undefined,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+        webPreferences: {
+          session: printSes,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          javascript: false,
+        },
       });
-      await pw.loadFile(join(dir, "index.html"));
+      wcId = lockPrintWindow(pw, dir, indexPath);
+      await pw.loadFile(indexPath);
 
       if (__E2E_BUILD__ && testHook?.answers.printTo) {
         const pdf = await pw.webContents.printToPDF({
@@ -129,9 +187,11 @@ img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
       );
       return { ...r, pages: sheets.length };
     } finally {
+      if (wcId !== null) allowedPrintRoots.delete(wcId);
       if (pw && !pw.isDestroyed()) pw.destroy();
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
       printDirs.delete(dir);
+      release();
     }
   });
   app.on("will-quit", () => {

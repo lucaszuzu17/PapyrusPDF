@@ -26,6 +26,7 @@
   pointer-events: none;
 }
 .pages {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -33,6 +34,20 @@
   padding: 16px 32px 40px;
   width: max-content;
   min-width: 100%;
+}
+.vrow {
+  display: flex;
+  justify-content: center;
+  flex: none;
+}
+.pinned-row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+.pinned-row > * {
+  pointer-events: auto;
 }
 .page {
   position: relative;

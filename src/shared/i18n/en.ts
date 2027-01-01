@@ -1250,4 +1250,13 @@ export const en: Record<I18nKey, string> = {
   "engine.redactRg": "RG",
   "engine.redactCard": "Card",
   "engine.redactCustom": "Custom",
+
+  // ---------- OCR cancellation, recovery notices & signature/batch clarity ----------
+  "ocr.cancel": "Cancel OCR",
+  "ocr.cancelled": "OCR cancelled",
+  "recovery.skippedTooLarge": "Auto-recovery unavailable for {name} (over 25 MB). Save manually.",
+  "recovery.saveFailed": "Could not save recovery draft for {name}. Save manually.",
+  "feat.verifyTrustNote": "Content integrity only — offline mode does not verify certificate trust chain.",
+  "feat.verifyExpired": "Certificate expired",
+  "feat.batchSignedBroken": "{n} signed file(s) had signatures invalidated by batch edits.",
 };

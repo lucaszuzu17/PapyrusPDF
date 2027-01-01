@@ -268,3 +268,34 @@ test("regression: redo across a save, back to a document that has to be rewritte
     e.close();
   }
 });
+
+test("M1: copy-only exportProtected and exportUnprotected keep an open signed PDF appendable", () => {
+  const signed = signedPdf();
+  const e = new PdfEngine();
+  try {
+    e.open(signed, "signed");
+    assert.equal(e.saveMode(), "incremental");
+
+    const copy = e.exportProtected({
+      recipient: "External Reviewer",
+      imageOnly: 150,
+      permissions: { print: true, copy: false, edit: false, annotate: false },
+    });
+    assert.ok(copy.length > 0);
+    assert.equal(e.saveMode(), "incremental", "open signed document stays incremental after copy-only exportProtected");
+
+    const unprotected = e.exportUnprotected();
+    assert.ok(unprotected.length > 0);
+    assert.equal(e.saveMode(), "incremental", "open signed document stays incremental after exportUnprotected");
+
+    e.addAnnotation(0, { kind: "Text", at: [90, 90], contents: "Still appendable" });
+    const saved = e.save();
+    assert.ok(startsWith(saved, signed), "subsequent save still appends to signed bytes");
+    assert.deepEqual(
+      new PdfEngine().verifySignatures(saved).map((s) => s.status),
+      ["valid"],
+    );
+  } finally {
+    e.close();
+  }
+});

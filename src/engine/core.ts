@@ -2,49 +2,18 @@
 // Does not depend on Electron or on any interface — it can be tested directly in Node.
 import * as mupdf from "mupdf";
 import type { UiLang } from "../shared/i18n.ts";
-import { rewritesOpenDocument, REWRITING_ACTIONS } from "../shared/signature-policy.ts";
+import { ENGINE_ONLY_REWRITING_ACTIONS, REWRITING_ACTIONS, rewritesOpenDocument } from "../shared/signature-policy.ts";
 import { EngineContext } from "./context.ts";
 import type {
   FontProvider,
   HeaderFooterSpec,
   ImagePageOptions,
+  OcrWord,
   ProtectOptions,
   Recognizer,
   WatermarkSpec,
 } from "./engine-types.ts";
-import type { QuarterTurn } from "./ocr-prep.ts";
 import { SAVE_OPTIONS } from "./save-options.ts";
-import type {
-  AnnotInfo,
-  AttachmentInfo,
-  BatesSpec,
-  CommentSummaryItem,
-  CompareReport,
-  CreateFieldSpec,
-  CropMargins,
-  DigitalSignOptions,
-  DocInfo,
-  EditTextRequest,
-  EditTextResult,
-  FieldInfo,
-  LayerInfo,
-  LinkInfo,
-  NewAnnot,
-  OptimizeOptions,
-  OptimizeResult,
-  OutlineNode,
-  PageLabelRule,
-  PfxCertInfo,
-  Point,
-  Rect,
-  SaveMode,
-  SearchHit,
-  SignatureVerifyInfo,
-  SmartRedactRequest,
-  SmartRedactResult,
-  SpaceAudit,
-  TextBlock,
-} from "./types.ts";
 import * as annotationsTopic from "./topics/annotations.ts";
 import * as attachmentsLinksTopic from "./topics/attachments-links.ts";
 import * as decorateTopic from "./topics/decorate.ts";
@@ -60,6 +29,7 @@ import * as protectionTopic from "./topics/protection.ts";
 import * as renderTextTopic from "./topics/render-text.ts";
 import * as saveTopic from "./topics/save.ts";
 import * as textEditingTopic from "./topics/text-editing.ts";
+import type * as T from "./types.ts";
 
 /**
  * The engine's front door (ADR-001): every action is here, and each one passes the call to the topic module
@@ -93,7 +63,7 @@ export class PdfEngine {
    */
   private trackRewritingActions(): void {
     const self = this as unknown as Record<string, unknown>;
-    for (const name of REWRITING_ACTIONS) {
+    for (const name of [...REWRITING_ACTIONS, ...ENGINE_ONLY_REWRITING_ACTIONS]) {
       const original = self[name];
       if (typeof original !== "function") throw new Error(`Unknown rewriting action: ${name}`);
       if (!rewritesOpenDocument(name)) continue;
@@ -126,7 +96,7 @@ export class PdfEngine {
     }
   }
 
-  open(bytes: Uint8Array, title = "", password = ""): DocInfo {
+  open(bytes: Uint8Array, title = "", password = ""): T.DocInfo {
     return documentTopic.open(this.ctx, bytes, title, password);
   }
 
@@ -134,7 +104,7 @@ export class PdfEngine {
     return documentTopic.needsPassword(this.ctx);
   }
 
-  unlock(password: string): DocInfo {
+  unlock(password: string): T.DocInfo {
     return documentTopic.unlock(this.ctx, password);
   }
 
@@ -150,11 +120,11 @@ export class PdfEngine {
     return documentTopic.hasSignatures(this.ctx);
   }
 
-  saveMode(): SaveMode {
+  saveMode(): T.SaveMode {
     return documentTopic.saveMode(this.ctx);
   }
 
-  info(): DocInfo {
+  info(): T.DocInfo {
     return documentTopic.info(this.ctx);
   }
 
@@ -170,7 +140,15 @@ export class PdfEngine {
     return saveTopic.draftBytes(this.ctx);
   }
 
-  reopen(bytes: Uint8Array, title: string, password?: string): DocInfo {
+  writeRecoveryDraftToFile(tmpPath: string, maxBytes?: number): saveTopic.WriteRecoveryDraftResult {
+    return saveTopic.writeRecoveryDraftToFile(this.ctx, tmpPath, maxBytes);
+  }
+
+  revisionState(): { docGen: number; contentRev: number; layerRev: number } {
+    return this.ctx.revisionState();
+  }
+
+  reopen(bytes: Uint8Array, title: string, password?: string): T.DocInfo {
     return documentTopic.reopen(this.ctx, bytes, title, password);
   }
 
@@ -182,7 +160,7 @@ export class PdfEngine {
     return protectionTopic.rasterize(this.ctx, dpi);
   }
 
-  removeWatermarks(): { removed: number; pages: number; info: DocInfo } {
+  removeWatermarks(): { removed: number; pages: number; info: T.DocInfo } {
     return decorateTopic.removeWatermarks(this.ctx);
   }
 
@@ -194,7 +172,7 @@ export class PdfEngine {
     return documentTopic.isEncrypted(this.ctx);
   }
 
-  markModified(): DocInfo {
+  markModified(): T.DocInfo {
     return documentTopic.markModified(this.ctx);
   }
 
@@ -211,19 +189,19 @@ export class PdfEngine {
     return optimizeTopic.exportCompressed(this.ctx, level);
   }
 
-  auditSpace(): SpaceAudit {
+  auditSpace(): T.SpaceAudit {
     return optimizeTopic.auditSpace(this.ctx);
   }
 
-  exportOptimized(opts: OptimizeOptions): OptimizeResult {
+  exportOptimized(opts: T.OptimizeOptions): T.OptimizeResult {
     return optimizeTopic.exportOptimized(this.ctx, opts);
   }
 
-  undo(): DocInfo {
+  undo(): T.DocInfo {
     return saveTopic.undo(this.ctx);
   }
 
-  redo(): DocInfo {
+  redo(): T.DocInfo {
     return saveTopic.redo(this.ctx);
   }
 
@@ -243,47 +221,54 @@ export class PdfEngine {
     return renderTextTopic.recoverType3(this.ctx, recognize, page);
   }
 
-  pageText(index: number): TextBlock[] {
+  pageText(index: number): T.TextBlock[] {
     return renderTextTopic.pageText(this.ctx, index);
   }
 
-  search(needle: string): SearchHit[] {
+  search(needle: string): T.SearchHit[] {
     return renderTextTopic.search(this.ctx, needle);
   }
 
-  annotations(index: number): AnnotInfo[] {
+  searchAsync(
+    needle: string,
+    hooks?: { shouldYield?: () => boolean; yieldIfNeeded?: () => Promise<void> },
+  ): Promise<T.SearchHit[]> {
+    return renderTextTopic.searchAsync(this.ctx, needle, hooks);
+  }
+
+  annotations(index: number): T.AnnotInfo[] {
     return annotationsTopic.annotations(this.ctx, index);
   }
 
-  allAnnotations(): (AnnotInfo & { page: number })[] {
+  allAnnotations(): (T.AnnotInfo & { page: number })[] {
     return annotationsTopic.allAnnotations(this.ctx);
   }
 
-  applyAllRedactions(): { pages: number; info: DocInfo } {
+  applyAllRedactions(): { pages: number; info: T.DocInfo } {
     return annotationsTopic.applyAllRedactions(this.ctx);
   }
 
-  redactByPatterns(req: SmartRedactRequest): SmartRedactResult {
+  redactByPatterns(req: T.SmartRedactRequest): T.SmartRedactResult {
     return annotationsTopic.redactByPatterns(this.ctx, req);
   }
 
-  addAnnotation(index: number, spec: NewAnnot, author = ""): DocInfo {
+  addAnnotation(index: number, spec: T.NewAnnot, author = ""): T.DocInfo {
     return annotationsTopic.addAnnotation(this.ctx, index, spec, author);
   }
 
-  deleteAnnotation(index: number, id: number): DocInfo {
+  deleteAnnotation(index: number, id: number): T.DocInfo {
     return annotationsTopic.deleteAnnotation(this.ctx, index, id);
   }
 
-  setAnnotationContents(index: number, id: number, text: string): DocInfo {
+  setAnnotationContents(index: number, id: number, text: string): T.DocInfo {
     return annotationsTopic.setAnnotationContents(this.ctx, index, id, text);
   }
 
-  applyRedactions(index: number): DocInfo {
+  applyRedactions(index: number): T.DocInfo {
     return annotationsTopic.applyRedactions(this.ctx, index);
   }
 
-  commentsSummary(): CommentSummaryItem[] {
+  commentsSummary(): T.CommentSummaryItem[] {
     return annotationsTopic.commentsSummary(this.ctx);
   }
 
@@ -291,7 +276,7 @@ export class PdfEngine {
     return annotationsTopic.exportCommentsSummary(this.ctx, format);
   }
 
-  attachments(): AttachmentInfo[] {
+  attachments(): T.AttachmentInfo[] {
     return attachmentsLinksTopic.attachments(this.ctx);
   }
 
@@ -299,83 +284,85 @@ export class PdfEngine {
     return attachmentsLinksTopic.getAttachmentData(this.ctx, key);
   }
 
-  addAttachment(filename: string, bytes: Uint8Array, mimetype = "application/octet-stream"): DocInfo {
+  addAttachment(filename: string, bytes: Uint8Array, mimetype = "application/octet-stream"): T.DocInfo {
     return attachmentsLinksTopic.addAttachment(this.ctx, filename, bytes, mimetype);
   }
 
-  deleteAttachment(key: string): DocInfo {
+  deleteAttachment(key: string): T.DocInfo {
     return attachmentsLinksTopic.deleteAttachment(this.ctx, key);
   }
 
-  layers(): LayerInfo[] {
+  layers(): T.LayerInfo[] {
     return attachmentsLinksTopic.layers(this.ctx);
   }
 
-  setLayerVisibility(index: number, visible: boolean): LayerInfo[] {
-    return attachmentsLinksTopic.setLayerVisibility(this.ctx, index, visible);
+  setLayerVisibility(index: number, visible: boolean): T.LayerInfo[] {
+    const out = attachmentsLinksTopic.setLayerVisibility(this.ctx, index, visible);
+    this.ctx.bumpLayerRev();
+    return out;
   }
 
-  links(index: number): LinkInfo[] {
+  links(index: number): T.LinkInfo[] {
     return attachmentsLinksTopic.links(this.ctx, index);
   }
 
-  addLink(index: number, rect: Rect, target: { page: number } | { uri: string }): DocInfo {
+  addLink(index: number, rect: T.Rect, target: { page: number } | { uri: string }): T.DocInfo {
     return attachmentsLinksTopic.addLink(this.ctx, index, rect, target);
   }
 
-  deleteLink(index: number, linkIndex: number): DocInfo {
+  deleteLink(index: number, linkIndex: number): T.DocInfo {
     return attachmentsLinksTopic.deleteLink(this.ctx, index, linkIndex);
   }
 
-  autoOutline(): { count: number; info: DocInfo } {
+  autoOutline(): { count: number; info: T.DocInfo } {
     return attachmentsLinksTopic.autoOutline(this.ctx);
   }
 
-  addBatesNumbering(spec: BatesSpec): { nextNumber: number; info: DocInfo } {
+  addBatesNumbering(spec: T.BatesSpec): { nextNumber: number; info: T.DocInfo } {
     return pageFormatsTopic.addBatesNumbering(this.ctx, spec);
   }
 
-  setPageLabelRules(rules: PageLabelRule[]): DocInfo {
+  setPageLabelRules(rules: T.PageLabelRule[]): T.DocInfo {
     return pageFormatsTopic.setPageLabelRules(this.ctx, rules);
   }
 
-  clearPageLabels(): DocInfo {
+  clearPageLabels(): T.DocInfo {
     return pageFormatsTopic.clearPageLabels(this.ctx);
   }
 
-  fields(index: number): FieldInfo[] {
+  fields(index: number): T.FieldInfo[] {
     return formsSignaturesTopic.fields(this.ctx, index);
   }
 
-  setField(index: number, id: number, value: string | boolean): DocInfo {
+  setField(index: number, id: number, value: string | boolean): T.DocInfo {
     return formsSignaturesTopic.setField(this.ctx, index, id, value);
   }
 
-  createField(spec: CreateFieldSpec): { id: number; info: DocInfo } {
+  createField(spec: T.CreateFieldSpec): { id: number; info: T.DocInfo } {
     return formsSignaturesTopic.createField(this.ctx, spec);
   }
 
-  deleteField(pageIndex: number, id: number): DocInfo {
+  deleteField(pageIndex: number, id: number): T.DocInfo {
     return formsSignaturesTopic.deleteField(this.ctx, pageIndex, id);
   }
 
-  autoDetectFields(pageIndex: number): { created: number; info: DocInfo } {
+  autoDetectFields(pageIndex: number): { created: number; info: T.DocInfo } {
     return formsSignaturesTopic.autoDetectFields(this.ctx, pageIndex);
   }
 
-  inspectPfx(pfxBytes: Uint8Array, password: string): PfxCertInfo {
+  inspectPfx(pfxBytes: Uint8Array, password: string): T.PfxCertInfo {
     return formsSignaturesTopic.inspectCertificate(this.ctx, pfxBytes, password);
   }
 
-  signDigital(opts: DigitalSignOptions): { bytes: Uint8Array; cert: PfxCertInfo } {
+  signDigital(opts: T.DigitalSignOptions): { bytes: Uint8Array; cert: T.PfxCertInfo } {
     return formsSignaturesTopic.signDigital(this.ctx, opts);
   }
 
-  verifySignatures(rawBytes?: Uint8Array): SignatureVerifyInfo[] {
+  verifySignatures(rawBytes?: Uint8Array): T.SignatureVerifyInfo[] {
     return formsSignaturesTopic.verifySignatures(this.ctx, rawBytes);
   }
 
-  rotatePages(indices: number[], degrees: number): DocInfo {
+  rotatePages(indices: number[], degrees: number): T.DocInfo {
     return pagesTopic.rotatePages(this.ctx, indices, degrees);
   }
 
@@ -383,19 +370,19 @@ export class PdfEngine {
     return pagesTopic.pageRotation(this.ctx, index);
   }
 
-  deletePages(indices: number[]): DocInfo {
+  deletePages(indices: number[]): T.DocInfo {
     return pagesTopic.deletePages(this.ctx, indices);
   }
 
-  reorderPages(order: number[]): DocInfo {
+  reorderPages(order: number[]): T.DocInfo {
     return pagesTopic.reorderPages(this.ctx, order);
   }
 
-  insertBlankPage(at: number, size: [number, number] = [595, 842]): DocInfo {
+  insertBlankPage(at: number, size: [number, number] = [595, 842]): T.DocInfo {
     return pagesTopic.insertBlankPage(this.ctx, at, size);
   }
 
-  insertFromPdf(bytes: Uint8Array, at: number): DocInfo {
+  insertFromPdf(bytes: Uint8Array, at: number): T.DocInfo {
     return pagesTopic.insertFromPdf(this.ctx, bytes, at);
   }
 
@@ -407,7 +394,7 @@ export class PdfEngine {
     return pagesTopic.split(this.ctx, every);
   }
 
-  editText(req: EditTextRequest): EditTextResult {
+  editText(req: T.EditTextRequest): T.EditTextResult {
     return textEditingTopic.editText(this.ctx, req);
   }
 
@@ -415,31 +402,31 @@ export class PdfEngine {
     needle: string,
     replacement: string,
     opts: { page?: number; matchCase?: boolean } = {},
-  ): { count: number; pages: number; info: DocInfo } {
+  ): { count: number; pages: number; info: T.DocInfo } {
     return textEditingTopic.replaceText(this.ctx, needle, replacement, opts);
   }
 
-  addImageToPage(index: number, rect: Rect, imageBytes: Uint8Array): DocInfo {
+  addImageToPage(index: number, rect: T.Rect, imageBytes: Uint8Array): T.DocInfo {
     return decorateTopic.addImageToPage(this.ctx, index, rect, imageBytes);
   }
 
-  cropPages(indices: number[], margins: CropMargins): DocInfo {
+  cropPages(indices: number[], margins: T.CropMargins): T.DocInfo {
     return pageFormatsTopic.cropPages(this.ctx, indices, margins);
   }
 
-  normalizePageSizes(indices: number[], target: "A4" | "Letter"): DocInfo {
+  normalizePageSizes(indices: number[], target: "A4" | "Letter"): T.DocInfo {
     return pageFormatsTopic.normalizePageSizes(this.ctx, indices, target);
   }
 
-  flatten(): { count: number; info: DocInfo } {
+  flatten(): { count: number; info: T.DocInfo } {
     return pagesTopic.flatten(this.ctx);
   }
 
-  sanitizeMetadata(): { removed: number; info: DocInfo } {
+  sanitizeMetadata(): { removed: number; info: T.DocInfo } {
     return pagesTopic.sanitizeMetadata(this.ctx);
   }
 
-  setOutline(nodes: OutlineNode[]): DocInfo {
+  setOutline(nodes: T.OutlineNode[]): T.DocInfo {
     return attachmentsLinksTopic.setOutline(this.ctx, nodes);
   }
 
@@ -447,7 +434,7 @@ export class PdfEngine {
     return exportTopic.exportCsv(this.ctx);
   }
 
-  comparePdf(otherBytes: Uint8Array, otherName = this.ctx.t("engine.otherPdf")): CompareReport {
+  comparePdf(otherBytes: Uint8Array, otherName = this.ctx.t("engine.otherPdf")): T.CompareReport {
     return exportTopic.comparePdf(this.ctx, otherBytes, otherName);
   }
 
@@ -459,19 +446,19 @@ export class PdfEngine {
     return exportTopic.exportDocx(this.ctx, progress);
   }
 
-  addHeaderFooter(spec: HeaderFooterSpec): DocInfo {
+  addHeaderFooter(spec: HeaderFooterSpec): T.DocInfo {
     return decorateTopic.addHeaderFooter(this.ctx, spec);
   }
 
-  addWatermark(spec: WatermarkSpec): DocInfo {
+  addWatermark(spec: WatermarkSpec): T.DocInfo {
     return decorateTopic.addWatermark(this.ctx, spec);
   }
 
-  imagesToPdf(images: Uint8Array[], opts: ImagePageOptions = {}, title = this.ctx.t("engine.images")): DocInfo {
+  imagesToPdf(images: Uint8Array[], opts: ImagePageOptions = {}, title = this.ctx.t("engine.images")): T.DocInfo {
     return pagesTopic.imagesToPdf(this.ctx, images, opts, title);
   }
 
-  insertImages(images: Uint8Array[], at: number, opts: ImagePageOptions = {}): DocInfo {
+  insertImages(images: Uint8Array[], at: number, opts: ImagePageOptions = {}): T.DocInfo {
     return pagesTopic.insertImages(this.ctx, images, at, opts);
   }
 
@@ -504,15 +491,26 @@ export class PdfEngine {
     recognize: Recognizer,
     dpi = 300,
     cleanup = true,
-  ): Promise<{
-    words: number;
-    deskewDeg: number;
-    enhanced: boolean;
-    shadowRemoved: boolean;
-    orientedDeg: QuarterTurn;
-    info: DocInfo;
-  }> {
-    return ocrLayerTopic.ocrPage(this.ctx, index, recognize, dpi, cleanup);
+    isCancelled?: () => boolean,
+  ): Promise<ocrLayerTopic.OcrPageResult> {
+    return ocrLayerTopic.ocrPage(this.ctx, index, recognize, dpi, cleanup, isCancelled);
+  }
+
+  prepareOcrPage(
+    index: number,
+    dpi = 300,
+    cleanup = true,
+    opts?: { needPng: boolean; detectOrientation?: Recognizer["detectOrientation"]; isCancelled?: () => boolean },
+  ): Promise<ocrLayerTopic.PreparedOcrPage> {
+    return ocrLayerTopic.prepareOcrPage(this.ctx, index, dpi, cleanup, opts);
+  }
+
+  commitOcrPage(
+    prep: ocrLayerTopic.PreparedOcrPage,
+    recognized: OcrWord[],
+    isCancelled?: () => boolean,
+  ): ocrLayerTopic.OcrPageResult {
+    return ocrLayerTopic.commitOcrPage(this.ctx, prep, recognized, isCancelled);
   }
 }
 
@@ -530,5 +528,5 @@ export type {
   WatermarkSpec,
 } from "./engine-types.ts";
 export { probeIncrementalSave } from "./save-options.ts";
-export type { Point };
+export type { Point } from "./types.ts";
 export { mupdf };

@@ -48,6 +48,14 @@ test("a build that contains the hook is reported, wherever it is (R6)", () => {
   withFolder(files, (folder) => {
     assert.deepEqual(findTestHook(folder), [`${join("main", "chunks", "hook.mjs")}: ${TEST_HOOK_MARKER}`]);
   });
+  withFolder(
+    { "main/index.js": "export function createTestHook() { return process.env.PAPYRUS_E2E_PACKAGED; }" },
+    (folder) => {
+      const found = findTestHook(folder);
+      assert.ok(found.some((x) => x.endsWith(": createTestHook")));
+      assert.ok(found.some((x) => x.endsWith(": PAPYRUS_E2E_PACKAGED")));
+    },
+  );
   const naming = sourceFiles("src/main").filter(({ text }) => /PAPYRUS_E2E|PAPIRO_E2E/.test(text));
   assert.deepEqual(
     naming.map(({ path }) => path),
@@ -81,7 +89,11 @@ test("the dist script checks the build for the hook before packaging it", () => 
   const check = steps.indexOf("node build/check-no-test-hook.ts");
   const packaging = steps.findIndex((step) => step.startsWith("electron-builder"));
   assert.ok(build !== -1 && build < check && check < packaging, `unexpected order: ${steps.join(" | ")}`);
-  assert.deepEqual(stepsOf("build"), ["electron-vite build"], "the published build has no test mode");
+  assert.deepEqual(
+    stepsOf("build"),
+    ["electron-vite build", "node build/check-no-test-hook.ts"],
+    "the published build has no test mode and checks for the hook",
+  );
 });
 
 test("the click-through scripts use the test build, in its own folders", () => {

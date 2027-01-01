@@ -2,6 +2,34 @@
 
 All notable changes to **PapyrusPDF** are documented in this file.
 
+## [1.2.0] — 2026-12-31
+
+A performance, durability, and security release focused on multi-thousand-page PDFs on everyday Windows laptops. Opening a 5,000-page document drops from ~12–13 seconds to ~250 ms (warm) / ~1.1 s (cold), scrolling runs in O(log N) with constant DOM size, OCR throughput doubles on CPU without blocking other tabs, crash recovery writes zero-copy directly from the worker with atomic durability, and permanent redaction/offline isolation are hardened.
+
+### Added
+- **Virtualized viewer and thumbnail sidebar (`src/renderer/src/viewer/layout-index.ts`, `Viewer.tsx`, `PagesPanel.tsx`):** `Float64Array` prefix-sum layout index with binary search, variable-height virtualization for large documents, active-page pinning for edits/selection/focus, row-anchored zoom without gap drift, and bounded pre-IPC render queuing.
+- **Priority worker scheduler and byte-bounded render cache (`src/main/worker-scheduler.ts`, `src/main/render-cache.ts`):** 4-lane scheduling (`urgent > interactive > normal > background`) with aging anti-starvation, per-document write barriers, safe coalescing, and a 64 MiB LRU render cache keyed by `(docId, docGen, contentRev, layerRev, page, scaleKey)`.
+- **Dedicated OCR worker pool, per-tab non-blocking OCR, and Cancel OCR (`src/main/ocr-pool.ts`, `src/main/ocr-worker.ts`):** runs PP-OCRv5/ONNX and Tesseract off the MuPDF thread with lazy module loading, 60-second idle auto-unload, width-adaptive recognition batching, fast 72 DPI orientation probing, a **Cancel OCR** button in the progress pill, and graceful pool shutdown on app exit.
+- **Honest auto-recovery notifications and atomic draft adoption:** users are notified in EN/PT/ES when a document exceeds the 25 MB recovery limit or a draft write fails; restoring a draft atomically transfers ownership on disk without bouncing PDF bytes through renderer IPC.
+- **Signature trust clarity and batch signature reporting:** verification explicitly distinguishes content integrity from unverified offline certificate trust and reports expired certificates; batch workflows report signed files whose signatures were invalidated.
+
+### Changed
+- **Non-blocking document opening (`src/renderer/src/state/use-tabs.ts`):** deferred scanned-page detection (`needsOcr` early exit at 20 characters) and recent-file persistence off the first-paint critical path, and code-split heavy renderer dialogs (`Dialogs`, `FileBackstage`, `Organizer`) with `React.lazy`.
+- **Zero-copy recovery drafting (`src/engine/topics/save.ts`, `src/main/recovery-store.ts`):** signed incremental PDFs over 25 MB skip recovery in O(1) without serializing; unsigned PDFs check exact serialized length before copying and write directly from the worker to unique `fsync`'d temp files with per-directory `index.json` locking and `EBUSY`/`EPERM` retries.
+- **Memory reclamation across tab lifecycles:** offscreen page canvases and text layers are released, `close()` clears MuPDF refs and empties the MuPDF store, system font buffers are deduplicated under a byte cap, and `append-changes.ts` compares streams without 4× copies.
+- **Test suite and bilingual architecture docs:** expanded from 256 to **327 unit and regression tests** (44 suites) with `build/check-no-test-hook.ts` enforced on every `npm run build`, and updated `docs/ARCHITECTURE.md` / `docs/ARCHITECTURE.pt-BR.md`.
+
+### Fixed
+- **Permanent redaction data leak (`src/engine/topics/annotations.ts`):** applying redactions now physically removes overlapping `/AcroForm` widget fields, `Text`/`Highlight`/`Popup` annotations, and `Link` URIs in addition to vector text, OCR text, and image pixels.
+- **Recovery store resilience and batch collisions (`src/main/recovery-store.ts`, `src/main/batch-output.ts`):** transient `EBUSY`/`EACCES` errors when reading `index.json` no longer wipe drafts from other sessions; batch saves retry on `EEXIST` collisions instead of failing.
+- **OCR error propagation and clean exit (`src/main/engine-worker-ops.ts`, `src/main/engine-thread.ts`):** non-cancel OCR errors (such as pixmap limit rejections) are no longer masked as cancellations, and quitting during or immediately after OCR shuts down native ONNX sessions cleanly.
+- **Signature policy gaps (`src/shared/signature-policy.ts`, `src/engine/topics/protection.ts`):** `ocrPages`/`ocrPage` now trigger rewrite warnings on signed PDFs, and copy-only protected exports use `peekBytes()` so an open signed document's incremental state stays intact.
+
+### Security
+- **HTML/Markdown → PDF and print isolation (`src/main/window-policy.ts`, `src/main/html-to-pdf.ts`, `src/main/print.ts`):** strict URL allowlist blocking arbitrary `file:///` reads and outbound UNC/SMB requests, shared offline session with `javascript: false`, navigation/redirect/permission denies, Markdown link scheme sanitization, and leftover temp-folder cleanup.
+- **IPC sender validation and user-chosen path authorization (`src/main/path-auth.ts`, `src/main/ipc-args.ts`):** main-process IPC handlers validate `e.sender` against the main window and enforce user-authorized file/directory paths (including private preload drag-drop registration and Windows reserved device-name rejection).
+- **Pre-allocation pixmap and concurrency limits (`src/engine/render-limits.ts`, `src/shared/engine-actions.ts`):** enforces pixel/dimension/scale/DPI ceilings before MuPDF `Pixmap` allocation (preserving high-DPI printing up to 600 DPI A3 and 6× zoom at 2× DPR) and caps concurrent hidden conversion/print windows.
+
 ## [1.1.0] — 2026-12-05
 
 An engineering release: the whole app was reviewed, made safer, reorganised and documented. No feature was removed, and settings, recent files and the saved signature of 1.0.2 keep working.

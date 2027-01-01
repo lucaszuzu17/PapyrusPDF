@@ -1,15 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { I18nKey } from "../../shared/i18n.ts";
-import { Dialogs } from "./Dialogs.tsx";
-import { FileBackstage } from "./FileBackstage.tsx";
 import { Icon } from "./icons.tsx";
-import { Organizer } from "./Organizer.tsx";
 import { Ribbon } from "./Ribbon.tsx";
 import { Sidebar } from "./Sidebar.tsx";
-import { AppProvider, useApp, type Tool } from "./state.tsx";
+import { AppProvider, type Tool, useApp } from "./state.tsx";
 import { TitleBar } from "./TitleBar.tsx";
-import { tts, type TtsState } from "./tts.ts";
+import { type TtsState, tts } from "./tts.ts";
 import { Viewer, Welcome } from "./Viewer.tsx";
+
+// Heavy non-initial surfaces are code-split so startup and initial PDF open skip parsing them.
+const Dialogs = lazy(() => import("./Dialogs.tsx").then((m) => ({ default: m.Dialogs })));
+const FileBackstage = lazy(() => import("./FileBackstage.tsx").then((m) => ({ default: m.FileBackstage })));
+const Organizer = lazy(() => import("./Organizer.tsx").then((m) => ({ default: m.Organizer })));
 
 export function App() {
   return (
@@ -49,8 +51,8 @@ function Shell() {
   useEffect(() => tts.subscribe(setTtsState), []);
   useShortcuts();
   const dropping = useFileDrop();
-  const prog = app.ocrProgress ?? app.progress;
   const fs = app.fullscreen;
+  const showDialogs = Boolean(app.dialog || app.compareReport || (app.printOpen && app.doc));
   return (
     <div className={fs ? "app fullscreen" : "app"}>
       {!fs && <TitleBar />}
@@ -98,13 +100,18 @@ function Shell() {
           </button>
         </div>
       )}
-      {!fs && app.doc && app.scanned.length > 0 && !app.ocrProgress && (
+      {!fs && app.doc && app.scanned.length > 0 && app.ocrDocId !== app.doc.id && (
         <div className="banner">
           <Icon name="ocr" size={18} />
           {app.scanned.length === app.doc.info.pageCount
             ? app.t("app.scannedAll")
             : app.t("app.scannedSome", { n: app.scanned.length })}
-          <button type="button" className="primary" disabled={!!app.busy} onClick={() => app.runOcr("scanned")}>
+          <button
+            type="button"
+            className="primary"
+            disabled={!!app.busy || app.ocrDocId !== null}
+            onClick={() => app.runOcr("scanned")}
+          >
             {app.t("app.runOcrBtn")}
           </button>
         </div>
@@ -116,7 +123,9 @@ function Shell() {
             <Welcome />
           </div>
         ) : app.view === "organize" && !fs ? (
-          <Organizer />
+          <Suspense fallback={null}>
+            <Organizer />
+          </Suspense>
         ) : (
           <Viewer />
         )}
@@ -132,15 +141,17 @@ function Shell() {
           <Icon name="close" size={16} /> {app.t("app.fsExit")}
         </button>
       )}
-      <FileBackstage />
-      <Dialogs />
-      {app.busy && (
-        <div className="busy" role="status">
-          <span className="spinner" />
-          {app.busy}
-          {prog && prog.total > 1 && <progress value={prog.done} max={prog.total} />}
-        </div>
+      {app.fileMenuOpen && (
+        <Suspense fallback={null}>
+          <FileBackstage />
+        </Suspense>
       )}
+      {showDialogs && (
+        <Suspense fallback={null}>
+          <Dialogs />
+        </Suspense>
+      )}
+      <BusyPill />
       {app.toast && (
         <div className="toast" role="status">
           {app.toast}
@@ -154,6 +165,27 @@ function Shell() {
             <span>{app.t("app.dropSub")}</span>
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Activity pill for blocking operations and non-blocking per-tab OCR with a Cancel OCR control. */
+function BusyPill() {
+  const app = useApp();
+  const ocrActive = app.ocrDocId !== null;
+  const label = app.busy ?? (ocrActive ? app.ocrLabel : null);
+  if (!label) return null;
+  const prog = ocrActive ? app.ocrProgress : app.progress;
+  return (
+    <div className="busy" role="status">
+      <span className="spinner" />
+      <span>{label}</span>
+      {prog && prog.total > 1 && <progress value={prog.done} max={prog.total} />}
+      {ocrActive && (
+        <button type="button" className="busy-cancel" onClick={() => void app.cancelOcr()}>
+          {app.t("ocr.cancel")}
+        </button>
       )}
     </div>
   );

@@ -1259,4 +1259,14 @@ export const es: Record<I18nKey, string> = {
   "engine.redactRg": "RG",
   "engine.redactCard": "Tarjeta",
   "engine.redactCustom": "Personalizado",
+
+  // ---------- OCR cancellation, recovery notices & signature/batch clarity ----------
+  "ocr.cancel": "Cancelar OCR",
+  "ocr.cancelled": "OCR cancelado",
+  "recovery.skippedTooLarge": "Recuperación automática no disponible para {name} (más de 25 MB). Guarde manualmente.",
+  "recovery.saveFailed": "No se pudo guardar el borrador de recuperación de {name}. Guarde manualmente.",
+  "feat.verifyTrustNote":
+    "Solo integridad del contenido — el modo sin conexión no verifica la cadena de confianza del certificado.",
+  "feat.verifyExpired": "Certificado vencido",
+  "feat.batchSignedBroken": "{n} archivo(s) firmado(s) tuvieron firmas invalidadas por la edición por lotes.",
 };

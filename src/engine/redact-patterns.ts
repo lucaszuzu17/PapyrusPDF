@@ -127,6 +127,16 @@ function rectsOverlap(a: Rect, b: Rect): boolean {
   return (ix * iy) / Math.min(areaA, areaB) > 0.65;
 }
 
+/** Maximum length of a user-supplied custom regex (ReDoS guard). */
+export const MAX_CUSTOM_REGEX_LENGTH = 256;
+
+/** Rejects obvious catastrophic nested-quantifier groups like `(a+)+` or `(.*)*`. */
+function isUnsafeRegex(pattern: string): boolean {
+  return (
+    pattern.length > MAX_CUSTOM_REGEX_LENGTH || /\([^)]*(?:[+*]|\{\d+,\d*\})[^)]*\)\s*(?:[+*]|\{\d+,)/.test(pattern)
+  );
+}
+
 /** Finds matches of LGPD patterns or of a custom term/regex in the text blocks of a page. */
 export function findPatternMatches(
   blocks: TextBlock[],
@@ -142,6 +152,9 @@ export function findPatternMatches(
   }
   const q = req.customQuery?.trim();
   if (q) {
+    if (req.isRegex && isUnsafeRegex(q)) {
+      throw new Error(translate(lang, "engine.badRegex", { q }));
+    }
     try {
       const re = req.isRegex ? new RegExp(q, "gi") : new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
       matchers.push({ label: translate(lang, "engine.redactCustom"), re });

@@ -5,6 +5,19 @@ import { bytesToBinaryString, certCN } from "./sign-shared.ts";
 import type { SignatureVerifyInfo } from "./types.ts";
 
 /**
+ * Extended offline verification result separating cryptographic integrity from certificate trust.
+ * Assignable to `SignatureVerifyInfo` so callers remain compatible while Wave 2 surfaces the new fields.
+ */
+export interface VerifiedSignatureInfo extends SignatureVerifyInfo {
+  /** True when the embedded signer certificate is outside its validity period at verification time. */
+  certExpired: boolean;
+  /** Offline verification never consults a CA trust store or OCSP/CRL revocation service. */
+  trustVerified: false;
+  /** True when the embedded signer certificate's subject matches its issuer. */
+  selfSigned: boolean;
+}
+
+/**
  * Verifies offline every PKCS#7/CMS digital signature in the PDF:
  * checks /ByteRange integrity, the SHA-256/SHA-1/SHA-384/SHA-512 digest and the embedded certificate's RSA signature.
  */
@@ -13,12 +26,12 @@ export function verifyPdfSignatures(
   password = "",
   /** Of the notes and of the names a signature does not give. */
   lang: UiLang = "pt",
-): SignatureVerifyInfo[] {
+): VerifiedSignatureInfo[] {
   const doc = mupdf.Document.openDocument(pdfBytes, "application/pdf").asPDF();
   if (!doc) return [];
   if (doc.needsPassword() && password) doc.authenticatePassword(password);
 
-  const out: SignatureVerifyInfo[] = [];
+  const out: VerifiedSignatureInfo[] = [];
   const seenSigObj = new Set<number>();
 
   try {
@@ -56,6 +69,8 @@ export function verifyPdfSignatures(
       let validTo = "";
       let signingTime = mDate;
       let integrityValid = false;
+      let certExpired = false;
+      let selfSigned = false;
       let status: SignatureVerifyInfo["status"] = "invalid";
       let note = "";
 
@@ -83,9 +98,13 @@ export function verifyPdfSignatures(
           serial = leaf.serialNumber;
           validFrom = leaf.validity.notBefore.toISOString();
           validTo = leaf.validity.notAfter.toISOString();
+          const now = new Date();
+          certExpired = now > leaf.validity.notAfter || now < leaf.validity.notBefore;
+          selfSigned = leaf.subject.hash === leaf.issuer.hash;
 
           if (!rangeValid) note = translate(lang, "engine.verifyBadRange");
-          else if (rawCap) {
+          else if (!rawCap) note = translate(lang, "engine.verifyBadSignature");
+          else {
             const part1 = pdfBytes.subarray(b0, b0 + b1);
             const part2 = pdfBytes.subarray(b2, b2 + b3);
             const signedBytes = new Uint8Array(part1.length + part2.length);
@@ -176,6 +195,9 @@ export function verifyPdfSignatures(
         coversWholeDocument,
         status,
         note,
+        certExpired,
+        trustVerified: false,
+        selfSigned,
       });
     };
 
@@ -235,13 +257,36 @@ function forEachSignatureValue(
 /**
  * Does the document have at least one digital signature? True when a signature field has a value:
  * the same fields `verifyPdfSignatures` checks, so the two never disagree about a document.
+ * Exits early on the first matching signature to avoid scanning all pages on large documents.
  */
 export function documentHasSignatures(doc: mupdf.PDFDocument): boolean {
-  let found = false;
-  forEachSignatureValue(doc, () => {
-    found = true;
-  });
-  return found;
+  const root = doc.getTrailer().get("Root").resolve();
+  const acro = root.get("AcroForm");
+  if (acro.isDictionary()) {
+    const fields = acro.get("Fields");
+    if (fields.isArray()) {
+      const count = fields.length;
+      for (let i = 0; i < count; i++) {
+        const f = fields.get(i);
+        const fd = f.isIndirect() ? f.resolve() : f;
+        if (!fd.isDictionary()) continue;
+        if (fd.get("FT").isName() && fd.get("FT").asName() === "Sig" && !fd.get("V").isNull()) return true;
+      }
+    }
+  }
+  const n = doc.countPages();
+  for (let i = 0; i < n; i++) {
+    const annots = doc.findPage(i).get("Annots");
+    if (!annots.isArray()) continue;
+    const count = annots.length;
+    for (let j = 0; j < count; j++) {
+      const a = annots.get(j);
+      const ad = a.isIndirect() ? a.resolve() : a;
+      if (!ad.isDictionary()) continue;
+      if (ad.get("FT").isName() && ad.get("FT").asName() === "Sig" && !ad.get("V").isNull()) return true;
+    }
+  }
+  return false;
 }
 
 /**

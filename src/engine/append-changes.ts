@@ -29,14 +29,22 @@ function canonical(o: mupdf.PDFObject, isStreamDict = false): string {
   return `<<${items.sort().join(" ")}>>`;
 }
 
-const rawBytes = (ref: mupdf.PDFObject): Uint8Array => {
-  const buf = ref.readRawStream();
-  const bytes = new Uint8Array(buf.asUint8Array());
-  buf.destroy();
-  return bytes;
-};
-
-const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && startsWithBytes(a, b);
+/**
+ * Compares two raw PDF streams directly from their MuPDF buffers without allocating JS Uint8Array copies.
+ * Both `readRawStream()` calls complete before either WASM view is taken, so WASM memory cannot grow in between.
+ */
+function sameStream(x: mupdf.PDFObject, y: mupdf.PDFObject): boolean {
+  const bx = x.readRawStream();
+  let by: mupdf.Buffer | null = null;
+  try {
+    by = y.readRawStream();
+    if (bx.getLength() !== by.getLength()) return false;
+    return startsWithBytes(bx.asUint8Array(), by.asUint8Array());
+  } finally {
+    by?.destroy();
+    bx.destroy();
+  }
+}
 
 /** Is object `num` the same in both documents? */
 function sameObject(a: mupdf.PDFDocument, b: mupdf.PDFDocument, num: number): boolean {
@@ -46,7 +54,7 @@ function sameObject(a: mupdf.PDFDocument, b: mupdf.PDFDocument, num: number): bo
   if (stream !== y.isStream()) return false;
   const [rx, ry] = [x.resolve(), y.resolve()];
   if (rx.toString() !== ry.toString() && canonical(rx, stream) !== canonical(ry, stream)) return false;
-  return !stream || sameBytes(rawBytes(x), rawBytes(y));
+  return !stream || sameStream(x, y);
 }
 
 /** Numbers of the objects of `doc` that `other` does not have, or has differently. Deleted ones do not count. */
@@ -100,7 +108,14 @@ export function copyChanges(doc: mupdf.PDFDocument, copy: mupdf.PDFDocument): bo
     const from = doc.newIndirect(num);
     const to = copy.newIndirect(num);
     to.writeObject(copyValue(copy, from.resolve()));
-    if (from.isStream()) to.writeRawStream(rawBytes(from));
+    if (from.isStream()) {
+      const buf = from.readRawStream();
+      try {
+        to.writeRawStream(buf);
+      } finally {
+        buf.destroy();
+      }
+    }
   }
   for (const k of keys) copy.getTrailer().put(k, copyValue(copy, doc.getTrailer().get(k)));
   return nums.length > 0 || keys.length > 0;

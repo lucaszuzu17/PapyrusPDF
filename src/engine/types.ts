@@ -300,6 +300,8 @@ export interface BatchResult {
   processed: number;
   failed: { file: string; error: string }[];
   batesEnd?: number;
+  /** File names of digitally signed PDFs whose signatures were invalidated by batch edits. */
+  signedBroken?: string[];
 }
 
 export interface OcrProgress {
@@ -344,6 +346,12 @@ export interface SignatureVerifyInfo {
   integrityValid: boolean;
   /** The ByteRange covers the whole file (no data added outside the signature). */
   coversWholeDocument: boolean;
+  /** True when the embedded signer certificate is outside its validity dates at verification time. */
+  certExpired?: boolean;
+  /** Offline verification never consults a CA trust store or OCSP/CRL revocation service. */
+  trustVerified?: boolean;
+  /** True when the embedded signer certificate's subject matches its issuer. */
+  selfSigned?: boolean;
   status: "valid" | "tampered" | "invalid";
   note: string;
 }

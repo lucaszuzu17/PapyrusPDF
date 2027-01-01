@@ -59,3 +59,46 @@ test("the checks above notice an unsafe window and an extra module", () => {
   const imports = 'import type { A } from "./a.ts";\nimport { b } from "./b.ts";\nimport "./c.ts";\n';
   assert.deepEqual(runtimeImportsOf(imports), ["./b.ts", "./c.ts"]);
 });
+
+test("hidden print and conversion windows disable JavaScript and no window disables webSecurity", () => {
+  for (const path of ["src/main/html-to-pdf.ts", "src/main/print.ts"]) {
+    const blocks = webPreferencesOf(read(path));
+    assert.ok(blocks.length >= 1, path);
+    for (const block of blocks) {
+      assert.match(block, /\bjavascript: false\b/, `${path} must disable JavaScript`);
+      assert.match(block, /\bsession: /, `${path} must use a dedicated offline session`);
+    }
+  }
+  for (const { path, text } of sourceFiles("src/main")) {
+    assert.doesNotMatch(text, /\bwebSecurity\s*:\s*false\b/, `${path} must never disable webSecurity`);
+  }
+});
+
+test("main process enforces offline requests, denies unexpected permissions and webviews, and tightens CSP", () => {
+  const mainIndex = read("src/main/index.ts");
+  assert.match(mainIndex, /setPermissionRequestHandler/);
+  assert.match(mainIndex, /setPermissionCheckHandler/);
+  assert.match(mainIndex, /webRequest\.onBeforeRequest/);
+  assert.match(mainIndex, /will-attach-webview/);
+  assert.match(mainIndex, /cleanConvertLeftovers/);
+
+  const mainWin = read("src/main/window.ts");
+  assert.match(mainWin, /setWindowOpenHandler\(\(\) => \(\{ action: "deny" \}\)\)/);
+  assert.match(mainWin, /will-redirect/);
+  assert.match(mainWin, /checkExternalUrl/);
+  assert.match(mainWin, /pathAuth\.canShowInFolder/);
+
+  const convert = read("src/main/html-to-pdf.ts");
+  assert.match(convert, /pathAuth\.isAllowed/);
+
+  const html = read("src/renderer/index.html");
+  assert.match(html, /object-src 'none'/);
+  assert.match(html, /base-uri 'none'/);
+  assert.match(html, /form-action 'none'/);
+
+  const sysChannels = read("src/main/system-channels.ts");
+  assert.equal([...sysChannels.matchAll(/isFromMainWindow\(/g)].length, 3, "every system channel validates sender");
+  const preload = read("src/preload/index.ts");
+  assert.match(preload, /webUtils\.getPathForFile/);
+  assert.doesNotMatch(preload, /allowDroppedPath\s*:/, "dropped-path channel is private to pathForFile");
+});

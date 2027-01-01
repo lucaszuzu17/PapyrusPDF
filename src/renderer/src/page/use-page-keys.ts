@@ -1,4 +1,4 @@
-import { type Dispatch, type SetStateAction, useEffect } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef } from "react";
 import { engine } from "../api.ts";
 import type { App, FlatChar } from "./page-types.ts";
 
@@ -11,6 +11,10 @@ export function usePageKeys(
   range: FlatChar[],
   selectedText: () => string,
 ): void {
+  const selectedTextRef = useRef(selectedText);
+  selectedTextRef.current = selectedText;
+  const hasSelection = range.length > 0;
+
   // delete the selected annotation with Delete
   useEffect(() => {
     if (selAnnot === null) return;
@@ -30,11 +34,13 @@ export function usePageKeys(
 
   // Ctrl+C copies the selection
   useEffect(() => {
-    if (!range.length) return;
+    if (!hasSelection) return;
     const h = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") navigator.clipboard.writeText(selectedText());
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+        navigator.clipboard.writeText(selectedTextRef.current());
+      }
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
-  });
+  }, [hasSelection]);
 }

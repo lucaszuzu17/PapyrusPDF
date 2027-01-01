@@ -1,107 +1,189 @@
-// Reader with continuous scrolling that renders only the visible pages + Foxit-style Home screen.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+// Reader with virtualized continuous scrolling, O(log N) layout index + Foxit-style Home screen.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { localeTag } from "../../shared/i18n.ts";
 import { PapyrusLogo, PdfFileBadge } from "./BrandMark.tsx";
 import { batchProcess } from "./features/batch.ts";
 import { Icon } from "./icons.tsx";
-import { PageView } from "./PageView.tsx";
+import { type IndexedSearchHit, PageView } from "./PageView.tsx";
 import { useApp } from "./state.tsx";
+import {
+  buildLayoutIndex,
+  captureZoomAnchor,
+  computeVirtualPlan,
+  currentPageAtScroll,
+  groupHitsByPage,
+  isPageInRowRange,
+  type LayoutIndex,
+  rowsForVirtualPlan,
+  scrollLeftForZoomAnchor,
+  scrollTopForPage,
+  scrollTopForZoomAnchor,
+  VIEWER_PAD_X,
+  VISIBLE_OVERSCAN_PX,
+  visibleRowRange,
+} from "./viewer/layout-index.ts";
+import { viewerRenderQueue } from "./viewer/render-queue.ts";
+
+const EMPTY_HITS: readonly IndexedSearchHit[] = [];
+type WindowRange = { docKey: string; visStart: number; visEnd: number; mountStart: number; mountEnd: number };
 
 export function Viewer() {
   const app = useApp();
   const { doc, zoom, gotoSignal, tool, layout } = app;
   const box = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState<Set<number>>(new Set([0]));
-  const prevZoom = useRef(zoom);
+  const viewportRef = useRef({ width: 1000, height: 800 });
+  const scrollTopRef = useRef(0);
   const pan = useRef<{ x: number; y: number; l: number; t: number } | null>(null);
+  const wheelAnchorRef = useRef<{ x: number; y: number } | null>(null);
+  const programmaticScroll = useRef<{ expectedTop: number; until: number } | null>(null);
+  const [pinned, setPinned] = useState<Set<number>>(() => new Set());
+  const [windowState, setWindowState] = useState<WindowRange>({
+    docKey: "",
+    visStart: 0,
+    visEnd: 0,
+    mountStart: 0,
+    mountEnd: 0,
+  });
 
-  // available width (for "fit width")
+  const pages = doc?.info.pages;
+  const layoutIdx = useMemo(() => buildLayoutIndex(pages ?? [], zoom, layout), [pages, zoom, layout]);
+  const docKey = doc ? `${doc.gen}:${doc.rev}:${layout}:${zoom}` : "";
+  const hitsByPage = useMemo(() => groupHitsByPage(app.search.hits), [app.search.hits]);
+
+  const onPinChange = useCallback((pageIndex: number, isPinned: boolean) => {
+    setPinned((old) => {
+      if (old.has(pageIndex) === isPinned) return old;
+      const next = new Set(old);
+      if (isPinned) next.add(pageIndex);
+      else next.delete(pageIndex);
+      return next;
+    });
+  }, []);
+
+  const syncWindow = useCallback(
+    (st: number, vh: number, idx: LayoutIndex, key: string) => {
+      const [visStart, visEnd] = visibleRowRange(idx, st, vh, VISIBLE_OVERSCAN_PX);
+      const { startRow: mountStart, endRow: mountEnd } = computeVirtualPlan(idx, st, vh, pinned);
+      setWindowState((old) =>
+        old.docKey === key &&
+        old.visStart === visStart &&
+        old.visEnd === visEnd &&
+        old.mountStart === mountStart &&
+        old.mountEnd === mountEnd
+          ? old
+          : { docKey: key, visStart, visEnd, mountStart, mountEnd },
+      );
+    },
+    [pinned],
+  );
+
+  // Drop stale queued renders and pinned pages when switching documents.
+  const docId = doc?.id ?? 0;
+  const docGen = doc?.gen ?? 0;
+  useEffect(() => {
+    viewerRenderQueue.cancelAllExcept(docId, docGen);
+    setPinned((old) => (old.size === 0 ? old : new Set()));
+  }, [docId, docGen]);
+
+  const liveRef = useRef({ layoutIdx, docKey, syncWindow });
+  liveRef.current = { layoutIdx, docKey, syncWindow };
+
+  // Available viewport size (for "fit width" and virtualization window).
   useEffect(() => {
     const el = box.current!;
-    const ro = new ResizeObserver(() => {
-      app.viewportWidth.current = el.clientWidth;
-    });
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      app.viewportWidth.current = w;
+      const prevH = viewportRef.current.height;
+      viewportRef.current = { width: w, height: h };
+      if (h !== prevH && liveRef.current.docKey) {
+        liveRef.current.syncWindow(el.scrollTop, h, liveRef.current.layoutIdx, liveRef.current.docKey);
+      }
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    app.viewportWidth.current = el.clientWidth;
+    measure();
     return () => ro.disconnect();
   }, [app.viewportWidth]); // a ref created once by the provider, so this still runs once
 
-  // which pages are near the visible area
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the page elements are re-created when the page count, revision, generation, zoom or layout change, so those are the deliberate triggers for observing them again; the doc object itself can change without that.
-  useEffect(() => {
-    const el = box.current;
-    if (!el || !doc) return;
-    const io = new IntersectionObserver(
-      (entries) => {
-        setVisible((old) => {
-          const s = new Set(old);
-          for (const e of entries) {
-            const i = Number((e.target as HTMLElement).dataset.page);
-            if (e.isIntersecting) s.add(i);
-            else s.delete(i);
-          }
-          return s;
-        });
-      },
-      { root: el, rootMargin: "800px 0px" },
-    );
-    el.querySelectorAll(".page").forEach((p) => {
-      io.observe(p);
-    });
-    return () => io.disconnect();
-  }, [doc?.info.pageCount, doc?.rev, doc?.gen, zoom, layout]);
+  const jumpToScrollTop = useCallback(
+    (targetTop: number, idx: LayoutIndex, key: string) => {
+      const el = box.current;
+      if (!el) return;
+      const vh = viewportRef.current.height || el.clientHeight;
+      const expectedTop = Math.min(Math.max(0, targetTop), Math.max(0, idx.totalHeight - vh));
+      programmaticScroll.current = { expectedTop, until: performance.now() + 250 };
+      el.scrollTop = targetTop;
+      scrollTopRef.current = expectedTop;
+      syncWindow(expectedTop, vh, idx, key);
+    },
+    [syncWindow],
+  );
 
-  // current page = the one that takes the top of the visible area (in two-page view, the left one)
+  // Current page + visible window in O(log N) with zero DOM layout reads.
   const onScroll = () => {
     const el = box.current!;
-    const mid = el.scrollTop + el.clientHeight * 0.3;
-    let cur = 0,
-      top = -1;
-    el.querySelectorAll<HTMLElement>(".page").forEach((p) => {
-      if (p.offsetTop <= mid && p.offsetTop > top) {
-        cur = Number(p.dataset.page);
-        top = p.offsetTop;
-      }
-    });
+    const st = el.scrollTop;
+    scrollTopRef.current = st;
+    const vh = viewportRef.current.height || el.clientHeight;
+    syncWindow(st, vh, layoutIdx, docKey);
+    const prog = programmaticScroll.current;
+    if (prog) {
+      if (performance.now() <= prog.until && Math.abs(st - prog.expectedTop) <= 2) return;
+      programmaticScroll.current = null;
+    }
+    const cur = currentPageAtScroll(layoutIdx, st, vh);
     if (cur !== app.page) app.setPage(cur);
   };
 
-  // go to page (back from the organiser, the reader appears at the current page, not at the last "go to")
+  // Go to page (back from the organiser, the reader appears at the current page, not at the last "go to").
   const shown = useRef(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: this scrolls only when a "go to page" is signalled; listing `app.page` would also scroll on every page change made by scrolling, fighting the user.
-  useEffect(() => {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scrolls only on explicit go-to or initial mount; listing `app.page` would fight user scrolling.
+  useLayoutEffect(() => {
+    if (!doc) return;
     const target = shown.current ? gotoSignal.page : app.page;
     shown.current = true;
-    const el = box.current?.querySelector<HTMLElement>(`.page[data-page="${target}"]`);
-    if (el && box.current) box.current.scrollTop = el.offsetTop - 16;
-  }, [gotoSignal]);
+    jumpToScrollTop(scrollTopForPage(layoutIdx, target), layoutIdx, docKey);
+  }, [gotoSignal, docGen]);
 
-  // when switching between one and two pages, stays on the same page
+  // Keep the current page in view when switching between single and double page layout.
   const prevLayout = useRef(layout);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: this keeps the current page in view only when the layout changes; listing `app.page` would re-run it on every page change made by scrolling.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only runs when `layout` toggles; listing `app.page` would fight user scrolling.
   useLayoutEffect(() => {
     if (prevLayout.current === layout) return;
     prevLayout.current = layout;
-    const el = box.current?.querySelector<HTMLElement>(`.page[data-page="${app.page}"]`);
-    if (el && box.current) box.current.scrollTop = el.offsetTop - 16;
+    if (doc) jumpToScrollTop(scrollTopForPage(layoutIdx, app.page), layoutIdx, docKey);
   }, [layout]);
 
-  // keep the relative position when the zoom changes
+  // Row-anchored zoom: preserves exact reading position with zero gap drift even at page 5,000.
+  const prevZoomLayout = useRef<{ docGen: number; layout: typeof layout; index: LayoutIndex } | null>(null);
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || prevZoom.current === zoom) return;
-    const ratio = zoom / prevZoom.current;
-    el.scrollTop = (el.scrollTop + el.clientHeight / 2) * ratio - el.clientHeight / 2;
-    el.scrollLeft = (el.scrollLeft + el.clientWidth / 2) * ratio - el.clientWidth / 2;
-    prevZoom.current = zoom;
-  }, [zoom]);
+    const prev = prevZoomLayout.current;
+    prevZoomLayout.current = doc ? { docGen: doc.gen, layout, index: layoutIdx } : null;
+    if (!el || !doc) return;
+    if (!prev || prev.docGen !== doc.gen || prev.layout !== layout || prev.index.zoom === layoutIdx.zoom) {
+      syncWindow(el.scrollTop, viewportRef.current.height || el.clientHeight, layoutIdx, docKey);
+      return;
+    }
+    const vw = viewportRef.current.width || el.clientWidth;
+    const vh = viewportRef.current.height || el.clientHeight;
+    const wheel = wheelAnchorRef.current;
+    wheelAnchorRef.current = null;
+    const anchor = captureZoomAnchor(prev.index, el.scrollTop, vh, wheel ? wheel.y : vh / 2);
+    el.scrollLeft = scrollLeftForZoomAnchor(prev.index, layoutIdx, el.scrollLeft, vw, wheel ? wheel.x : vw / 2);
+    jumpToScrollTop(scrollTopForZoomAnchor(layoutIdx, anchor), layoutIdx, docKey);
+  }, [doc, layout, layoutIdx, docKey, jumpToScrollTop, syncWindow]);
 
-  // Ctrl + mouse wheel = zoom
+  // Ctrl + mouse wheel = zoom anchored at the cursor.
   useEffect(() => {
     const el = box.current!;
     const h = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
+      const r = el.getBoundingClientRect();
+      wheelAnchorRef.current = { x: e.clientX - r.left, y: e.clientY - r.top };
       app.setZoom((z) => z * (e.deltaY < 0 ? 1.1 : 1 / 1.1));
     };
     el.addEventListener("wheel", h, { passive: false });
@@ -114,6 +196,39 @@ export function Viewer() {
         <Welcome />
       </div>
     );
+
+  // Project initial scroll position synchronously on doc/zoom/layout changes to avoid stale-page flashes.
+  const vh = viewportRef.current.height;
+  const activeScrollTop =
+    windowState.docKey === docKey
+      ? scrollTopRef.current
+      : prevZoomLayout.current?.docGen === doc.gen && prevZoomLayout.current.layout === layout
+        ? scrollTopForZoomAnchor(
+            layoutIdx,
+            captureZoomAnchor(prevZoomLayout.current.index, scrollTopRef.current, vh, vh / 2),
+          )
+        : scrollTopForPage(layoutIdx, app.page);
+  const plan = computeVirtualPlan(layoutIdx, activeScrollTop, vh, pinned);
+  const [visStart, visEnd] =
+    windowState.docKey === docKey
+      ? [windowState.visStart, windowState.visEnd]
+      : visibleRowRange(layoutIdx, activeScrollTop, vh, VISIBLE_OVERSCAN_PX);
+  const rowsToRender = rowsForVirtualPlan(plan);
+  const pagesStyle = {
+    paddingTop: plan.paddingTop,
+    paddingBottom: plan.paddingBottom,
+    minWidth: `max(100%, ${Math.ceil(layoutIdx.maxRowWidth + VIEWER_PAD_X * 2)}px)`,
+  };
+  const renderPage = (i: number) => (
+    <PageView
+      key={`${doc.gen}-${i}`}
+      index={i}
+      info={doc.info.pages[i]}
+      visible={isPageInRowRange(layout, i, visStart, visEnd)}
+      hits={hitsByPage.get(i) ?? EMPTY_HITS}
+      onPinChange={onPinChange}
+    />
+  );
 
   return (
     <div
@@ -134,29 +249,26 @@ export function Viewer() {
         pan.current = null;
       }}
     >
-      {layout === "double" ? (
-        <div className="pages double">
-          {doc.info.pages
-            .filter((_, i) => i % 2 === 0)
-            .map((_, k) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: spread k always holds pages 2k and 2k+1; the generation prefix remounts every spread when the document is regenerated.
-              <div className="spread" key={`${doc.gen}-s${k}`}>
-                {[2 * k, 2 * k + 1]
-                  .filter((i) => i < doc.info.pageCount)
-                  .map((i) => (
-                    <PageView key={`${doc.gen}-${i}`} index={i} info={doc.info.pages[i]} visible={visible.has(i)} />
-                  ))}
+      <div className={layout === "double" ? "pages double" : "pages"} style={pagesStyle}>
+        {rowsToRender.map(({ row: r, outside }) => {
+          const rowStyle = outside ? { top: layoutIdx.rowTop[r] } : undefined;
+          if (layout === "double") {
+            const p0 = r * 2;
+            const p1 = p0 + 1;
+            return (
+              <div className={outside ? "spread pinned-row" : "spread"} key={`${doc.gen}-s${r}`} style={rowStyle}>
+                {renderPage(p0)}
+                {p1 < doc.info.pageCount && renderPage(p1)}
               </div>
-            ))}
-        </div>
-      ) : (
-        <div className="pages">
-          {doc.info.pages.map((p, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the view at position i is page i; the generation prefix remounts every page when the document is regenerated.
-            <PageView key={`${doc.gen}-${i}`} index={i} info={p} visible={visible.has(i)} />
-          ))}
-        </div>
-      )}
+            );
+          }
+          return (
+            <div className={outside ? "vrow pinned-row" : "vrow"} key={`${doc.gen}-r${r}`} style={rowStyle}>
+              {renderPage(r)}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

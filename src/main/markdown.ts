@@ -4,6 +4,14 @@ import { localeTag, translate, type UiLang } from "../shared/i18n.ts";
 const esc = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
+function safeMarkdownHref(rawHref: string): string | null {
+  const trimmed = rawHref.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("#")) return trimmed;
+  if (/^(?:https?:\/\/|mailto:)/i.test(trimmed)) return trimmed;
+  return null;
+}
+
 function inlineMd(s: string): string {
   return esc(s)
     .replace(/`([^`]+)`/g, "<code>$1</code>")
@@ -12,7 +20,10 @@ function inlineMd(s: string): string {
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
     .replace(/_([^_]+)_/g, "<em>$1</em>")
     .replace(/~~([^~]+)~~/g, "<del>$1</del>")
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, href: string) => {
+      const safe = safeMarkdownHref(href);
+      return safe ? `<a href="${safe}">${label}</a>` : label;
+    });
 }
 
 /** A whole HTML page for `md`. The page's language and its default title follow `lang`. */

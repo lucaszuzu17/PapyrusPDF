@@ -1,5 +1,5 @@
 // Global state of the app and the actions that touch the document.
-import { createContext, type ReactNode, useContext, useMemo } from "react";
+import { createContext, type ReactNode, useCallback, useContext, useMemo } from "react";
 import type { DocInfo } from "./api.ts";
 import type { Ctx } from "./state/types.ts";
 import { useDialogs } from "./state/use-dialogs.ts";
@@ -107,7 +107,13 @@ export interface Stamp {
   label: string;
 }
 
-const C = createContext<Ctx>(null as unknown as Ctx);
+export type AppCtx = Ctx & {
+  ocrDocId: number | null;
+  ocrLabel: string | null;
+  cancelOcr: () => Promise<void>;
+};
+
+const C = createContext<AppCtx>(null as unknown as AppCtx);
 export const useApp = () => useContext(C);
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -171,6 +177,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     progress,
     scanned,
     ocrProgress,
+    ocrDocId,
+    ocrDocIdRef,
+    ocrLabel,
     dialog,
     viewportWidth,
   } = state;
@@ -182,7 +191,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const documentActions = useDocumentActions(state, language, preferences, tasks);
   const { setZoom, mutate, refresh, rerender, goTo, fitWidth, undo, redo } = documentActions;
   const tabActions = useTabs(state, language, dialogs, tasks);
-  const { switchTab, cycleTab, closeTab } = tabActions;
+  const { switchTab, cycleTab, closeTab: rawCloseTab } = tabActions;
   const fileActions = useFileActions(state, language, dialogs, tasks, documentActions, tabActions);
   const { openData, openFile, adoptFile, save } = fileActions;
   const { mergeFiles, newFromImages, insertImages, openDropped } = useImageActions(
@@ -195,12 +204,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
     fileActions,
   );
   const { executePrint, printDoc } = usePrinting(state, language, tasks);
-  const { runSearch, stepSearch, runOcr } = useSearchOcr(state, language, preferences, tasks, documentActions);
+  const { runSearch, stepSearch, runOcr, cancelOcr } = useSearchOcr(
+    state,
+    language,
+    preferences,
+    tasks,
+    documentActions,
+  );
+  // Closing the tab actively running OCR cancels its OCR job first; other tabs close freely.
+  const closeTab = useCallback(
+    async (id: number) => {
+      if (ocrDocIdRef.current === id) await cancelOcr();
+      await rawCloseTab(id);
+    },
+    [cancelOcr, ocrDocIdRef, rawCloseTab],
+  );
+  // Scope OCR busy state to the tab running OCR so switching to and reading another tab stays unblocked.
+  const effectiveBusy = busy ?? (doc && ocrDocId === doc.id ? ocrLabel : null);
   useDocumentEffects(state);
   useOpenRequests(state, language, tasks, fileActions);
   const { restoreRecovery, dismissRecovery } = useRecovery(state, language, tasks, fileActions);
 
-  const value = useMemo<Ctx>(
+  const value = useMemo<AppCtx>(
     () => ({
       uiLangPref,
       lang,
@@ -268,12 +293,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       recoveryItems,
       restoreRecovery,
       dismissRecovery,
-      busy,
+      busy: effectiveBusy,
       toast,
       notify,
       progress,
       scanned,
       ocrProgress,
+      ocrDocId,
+      ocrLabel,
+      cancelOcr,
       dialog,
       closeDialog,
       ask,
@@ -353,12 +381,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       recoveryItems,
       restoreRecovery,
       dismissRecovery,
-      busy,
+      effectiveBusy,
       toast,
       notify,
       progress,
       scanned,
       ocrProgress,
+      ocrDocId,
+      ocrLabel,
+      cancelOcr,
       dialog,
       ask,
       askForm,

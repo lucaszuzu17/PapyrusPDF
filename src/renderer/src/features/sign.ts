@@ -117,7 +117,7 @@ export async function verifySignatures(a: App): Promise<void> {
   const tag = localeTag(lang);
   const lines = sigs.map((s, idx) =>
     [
-      `${idx + 1}. ${s.signerName} — ${STATUS[s.status] ?? s.status}`,
+      `${idx + 1}. ${s.signerName} — ${STATUS[s.status] ?? s.status}${s.certExpired ? ` (${t("feat.verifyExpired")})` : ""}`,
       s.issuer ? t("feat.verifyIssuer", { v: s.issuer }) : "",
       s.validTo
         ? t("feat.verifyValidity", {
@@ -128,6 +128,7 @@ export async function verifySignatures(a: App): Promise<void> {
       s.reason ? t("feat.verifyReason", { v: s.reason }) : "",
       s.location ? t("feat.verifyLocation", { v: s.location }) : "",
       `   ${s.note}`,
+      s.trustVerified === false || s.status === "valid" ? `   ${t("feat.verifyTrustNote")}` : "",
     ]
       .filter(Boolean)
       .join("\n"),

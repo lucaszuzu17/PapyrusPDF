@@ -39,9 +39,9 @@ class OfflineTts {
 
   private pickLocalVoice(): SpeechSynthesisVoice | null {
     if (typeof speechSynthesis === "undefined") return null;
-    const voices = speechSynthesis.getVoices();
-    const local = voices.filter((v) => v.localService);
-    const pool = local.length ? local : voices;
+    // Only use offline OS voices so document text is never sent to a remote speech service.
+    const pool = speechSynthesis.getVoices().filter((v) => v.localService);
+    if (!pool.length) return null;
     const tag = localeTag(this.lang).replace("-", "[-_]");
     const exact = new RegExp(`^${tag}`, "i");
     const prefix = new RegExp(`^${this.lang}\\b`, "i");

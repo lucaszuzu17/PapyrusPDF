@@ -243,5 +243,6 @@ export async function batchProcess(a: App): Promise<void> {
   const err = r.failed.length
     ? t("feat.batchErrNote", { n: r.failed.length, file: r.failed[0].file, err: r.failed[0].error })
     : "";
-  a.notify(t("feat.batchDone", { ok: r.processed, total: paths.length, dir: outDir, bates, err }));
+  const sigNote = r.signedBroken?.length ? ` ${t("feat.batchSignedBroken", { n: r.signedBroken.length })}` : "";
+  a.notify(`${t("feat.batchDone", { ok: r.processed, total: paths.length, dir: outDir, bates, err })}${sigNote}`);
 }
