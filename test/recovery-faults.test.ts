@@ -18,6 +18,8 @@ import {
   commitDraftFromTemp,
   createDraftTempPath,
   deleteDraft,
+  deleteDraftAsync,
+  deleteDraftsAsync,
   listDrafts,
   loadDraft,
   type RecoveryFsOps,
@@ -456,4 +458,40 @@ test("batch exclusive writer advances suffix on EEXIST race and leaves no partia
   assert.equal(await readFile(realOut, "utf8"), "FOURTH");
   assert.deepEqual(tmpFilesIn(dir), []);
   await rm(realOut, { force: true });
+});
+
+test("deleteDraftAsync and deleteDraftsAsync serialize with concurrent saves and retry transient EBUSY", async (t) => {
+  const dir = tempDir(t, "async-delete");
+  const session = newSessionKey();
+  const keep1 = draftIdFor(session, 1);
+  const keep2 = draftIdFor(session, 2);
+  const drop1 = draftIdFor(session, 3);
+  const drop2 = draftIdFor(session, 4);
+  await saveDraft(dir, { id: drop1, name: "d1.pdf", origPath: null, bytes: bytesOf("D1") });
+  await saveDraft(dir, { id: drop2, name: "d2.pdf", origPath: null, bytes: bytesOf("D2") });
+
+  // Interleave concurrent saves with async deletes in the same recovery dir: zero lost entries.
+  let renameAttempts = 0;
+  await Promise.all([
+    saveDraft(dir, { id: keep1, name: "k1.pdf", origPath: null, bytes: bytesOf("K1") }),
+    deleteDraftAsync(dir, drop1, {
+      rename: async (from, to) => {
+        if (++renameAttempts <= 2) throw fsError("EBUSY", "index temporarily locked");
+        await rename(from, to);
+      },
+      delay: noDelay,
+    }),
+    saveDraft(dir, { id: keep2, name: "k2.pdf", origPath: null, bytes: bytesOf("K2") }),
+    deleteDraftsAsync(dir, [drop2]),
+  ]);
+
+  assert.equal(renameAttempts, 3, "retried transient EBUSY on index rename during delete");
+  assert.deepEqual(tmpFilesIn(dir), []);
+  assert.deepEqual(
+    listDrafts(dir)
+      .map((d) => d.id)
+      .sort(),
+    [keep1, keep2].sort(),
+    "concurrent saves survived async deletes without index clobbering",
+  );
 });

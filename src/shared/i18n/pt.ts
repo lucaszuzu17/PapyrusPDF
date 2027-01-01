@@ -1255,4 +1255,14 @@ export const pt = {
   "engine.redactRg": "RG",
   "engine.redactCard": "Cartão",
   "engine.redactCustom": "Personalizado",
+
+  // ---------- OCR cancellation, recovery notices & signature/batch clarity ----------
+  "ocr.cancel": "Cancelar OCR",
+  "ocr.cancelled": "OCR cancelado",
+  "recovery.skippedTooLarge": "Recuperação automática indisponível para {name} (acima de 25 MB). Salve manualmente.",
+  "recovery.saveFailed": "Não foi possível salvar o rascunho de recuperação de {name}. Salve manualmente.",
+  "feat.verifyTrustNote":
+    "Apenas integridade do conteúdo — o modo offline não verifica a cadeia de confiança do certificado.",
+  "feat.verifyExpired": "Certificado expirado",
+  "feat.batchSignedBroken": "{n} arquivo(s) assinado(s) tiveram assinaturas invalidadas pela edição em lote.",
 } as const;

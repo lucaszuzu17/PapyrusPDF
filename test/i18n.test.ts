@@ -73,3 +73,15 @@ test("passwordStrength translates labels and tips to pt, en and es", () => {
   assert.equal(passwordStrength("123456", "en").label, "Very weak");
   assert.equal(passwordStrength("123456", "es").label, "Muy débil");
 });
+
+test("recovery, OCR cancellation, signature trust, and batch warning keys interpolate in pt, en and es", () => {
+  for (const lang of ["pt", "en", "es"] as UiLang[]) {
+    assert.ok(translate(lang, "recovery.skippedTooLarge", { name: "big.pdf" }).includes("big.pdf"), lang);
+    assert.ok(translate(lang, "recovery.saveFailed", { name: "big.pdf" }).includes("big.pdf"), lang);
+    assert.ok(translate(lang, "feat.batchSignedBroken", { n: 2 }).includes("2"), lang);
+    assert.ok(translate(lang, "ocr.cancel").length > 0, lang);
+    assert.ok(translate(lang, "ocr.cancelled").length > 0, lang);
+    assert.ok(translate(lang, "feat.verifyTrustNote").length > 0, lang);
+    assert.ok(translate(lang, "feat.verifyExpired").length > 0, lang);
+  }
+});

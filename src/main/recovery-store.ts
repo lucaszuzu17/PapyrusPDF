@@ -422,6 +422,35 @@ export function deleteDraft(dir: string, id: string): void {
 }
 
 /**
+ * Async version of `deleteDrafts`, serialized through `withDirLock` with `EBUSY`/`EPERM`/`EACCES` retry on
+ * index reads and renames so IPC delete/clear never races concurrent saves or adopts.
+ */
+export async function deleteDraftsAsync(dir: string, ids: Iterable<string>, ops?: RecoveryFsOps): Promise<void> {
+  const drop = new Set(ids);
+  if (drop.size === 0) return;
+  await withDirLock(dir, async () => {
+    const list = await readRecoveryListStrictAsync(dir, ops);
+    for (const id of drop) {
+      const file = list.find((x) => x.id === id)?.file ?? safeDraftFileName(id);
+      await safeUnlink(join(dir, file), ops);
+      removeDraftTempFiles(dir, file);
+    }
+    if (list.some((x) => drop.has(x.id))) {
+      await writeRecoveryListAsync(
+        dir,
+        list.filter((x) => !drop.has(x.id)),
+        ops,
+      );
+    }
+  });
+}
+
+/** Async version of `deleteDraft`, serialized through `withDirLock` with lock-error retries. */
+export async function deleteDraftAsync(dir: string, id: string, ops?: RecoveryFsOps): Promise<void> {
+  await deleteDraftsAsync(dir, [id], ops);
+}
+
+/**
  * Removes the given drafts (file, any half-written `.tmp` copies, and index entry) and leaves every other draft.
  * Used on a clean exit with the ids this session saved, so an earlier session's unrestored drafts survive (R1),
  * and by Restore / Dismiss with the ids that were offered, so this session's own drafts are kept.
