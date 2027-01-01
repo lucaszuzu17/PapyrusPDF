@@ -11,9 +11,44 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; problem: FileCall
 const accepted = <T>(value: T): Checked<T> => ({ ok: true, value });
 const refused = (problem: FileCallProblem): Checked<never> => ({ ok: false, problem });
 
-/** A full path on a drive or a network share: not empty, not relative, no NUL, not a device (`\\.\`). */
+/** Reserved Windows device names (bare or with any extension) that must never appear as a path segment. */
+const RESERVED_WIN_DEVICE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+
+/** Rejects control characters and ASCII DEL in external URLs. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters must be rejected in URLs.
+const URL_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function hasReservedDeviceSegment(path: string): boolean {
+  // Strip drive prefix (C:\) or long/UNC prefix (\\?\C:\, \\?\UNC\server\share, \\server\share) before checking segments.
+  let tail = path;
+  if (/^\\\\\?\\UNC\\/i.test(tail)) tail = tail.slice(8);
+  else if (/^\\\\\?\\[A-Za-z]:\\/i.test(tail)) tail = tail.slice(7);
+  else if (/^[A-Za-z]:[\\/]/.test(tail)) tail = tail.slice(3);
+  else if (/^[\\/]{2}/.test(tail)) tail = tail.replace(/^[\\/]{2}[^\\/]+[\\/]+[^\\/]+[\\/]?/, "");
+  const segments = tail.split(/[\\/]+/).filter(Boolean);
+  return segments.some((seg) => RESERVED_WIN_DEVICE.test(seg.trim()));
+}
+
+/** A full path on a drive or a network share: not empty, not relative, no NUL, not a device (`\\.\` or `CON`/`NUL`). */
 export function checkPath(value: unknown): Checked<string> {
-  return isAbsoluteFilePath(value) ? accepted(value) : refused("badPath");
+  if (!isAbsoluteFilePath(value) || hasReservedDeviceSegment(value)) return refused("badPath");
+  return accepted(value);
+}
+
+/** Validates an external URL before handing it to `shell.openExternal`: only `http:`, `https:` and `mailto:`. */
+export function checkExternalUrl(value: unknown): string | null {
+  if (typeof value !== "string" || !value || URL_CONTROL_CHARS.test(value)) return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 4096) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol === "mailto:") return parsed.pathname ? trimmed : null;
+  if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname) return trimmed;
+  return null;
 }
 
 /** The contents of a file to write. */

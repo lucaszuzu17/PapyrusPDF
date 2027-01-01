@@ -3,10 +3,25 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { callEngine } from "./engine-thread.ts";
 import { valid } from "./file-call-check.ts";
-import { checkPath } from "./ipc-args.ts";
+import { checkExternalUrl, checkPath } from "./ipc-args.ts";
 import { mt, state, testHook } from "./main-state.ts";
+import { isTrustedMainSender } from "./window-policy.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+/** Validates that an IPC call originates from the main window's top-level frame (H4). */
+export function isFromMainWindow(e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const win = state.win;
+  if (!win || win.isDestroyed()) return false;
+  const frame = e.senderFrame;
+  return isTrustedMainSender({
+    senderId: e.sender?.id,
+    mainWebContentsId: win.webContents.id,
+    isMainFrame: !!frame && frame === win.webContents.mainFrame,
+    frameUrl: frame?.url ?? "",
+    devRendererUrl: process.env.ELECTRON_RENDERER_URL,
+  });
+}
 
 // ---------- window ----------
 export function createWindow(): void {
@@ -52,12 +67,13 @@ export function createWindow(): void {
   state.win.webContents.on("did-start-loading", () => {
     state.rendererReady = false;
   });
-  state.win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
-    return { action: "deny" };
-  });
+  state.win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  state.win.webContents.on("will-attach-webview", (e) => e.preventDefault());
   // Dropping a file on the window must not replace the interface with the file.
   state.win.webContents.on("will-navigate", (e, url) => {
+    if (url !== state.win?.webContents.getURL()) e.preventDefault();
+  });
+  state.win.webContents.on("will-redirect", (e, url) => {
     if (url !== state.win?.webContents.getURL()) e.preventDefault();
   });
   if (process.env.ELECTRON_RENDERER_URL) state.win.loadURL(process.env.ELECTRON_RENDERER_URL);
@@ -70,43 +86,56 @@ export function createWindow(): void {
 }
 
 export function registerWindowChannels(): void {
-  ipcMain.on("state", (_e, s: { dirty: boolean; title: string; doc: number }) => {
-    state.dirty = s.dirty;
-    state.activeDoc = s.doc;
-    state.win?.setTitle(s.title);
+  ipcMain.on("state", (e, s: unknown) => {
+    if (!isFromMainWindow(e) || !s || typeof s !== "object") return;
+    const obj = s as Record<string, unknown>;
+    if (typeof obj.dirty === "boolean") state.dirty = obj.dirty;
+    if (typeof obj.doc === "number" && Number.isSafeInteger(obj.doc) && obj.doc >= 0) state.activeDoc = obj.doc;
+    if (typeof obj.title === "string") state.win?.setTitle(obj.title.slice(0, 260));
   });
 
-  ipcMain.handle("set-fullscreen", (_e, on: boolean) => {
+  ipcMain.handle("set-fullscreen", (e, on: unknown) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
     state.win?.setFullScreen(!!on);
     return state.win?.isFullScreen() ?? false;
   });
-  ipcMain.handle("win-minimize", () => {
+  ipcMain.handle("win-minimize", (e) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
     state.win?.minimize();
   });
-  ipcMain.handle("win-maximize", () => {
+  ipcMain.handle("win-maximize", (e) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
     if (!state.win) return false;
     if (state.win.isMaximized()) state.win.unmaximize();
     else state.win.maximize();
     return state.win.isMaximized();
   });
-  ipcMain.handle("win-close", () => {
+  ipcMain.handle("win-close", (e) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
     state.win?.close();
   });
-  ipcMain.handle("win-is-maximized", () => state.win?.isMaximized() ?? false);
+  ipcMain.handle("win-is-maximized", (e) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
+    return state.win?.isMaximized() ?? false;
+  });
 
   // The interface calls this right after it starts listening to "open-path".
-  ipcMain.handle("take-pending-path", () => {
+  ipcMain.handle("take-pending-path", (e) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
     state.rendererReady = true;
     const p = state.pendingPath;
     state.pendingPath = null;
     return p;
   });
 
-  ipcMain.handle("show-in-folder", (_e, path: unknown) => {
+  ipcMain.handle("show-in-folder", (e, path: unknown) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
     shell.showItemInFolder(valid(checkPath(path)));
   });
-  ipcMain.handle("open-external", (_e, url: string) => {
-    if (/^(https?:\/\/|mailto:)/i.test(url)) return shell.openExternal(url);
+  ipcMain.handle("open-external", (e, url: unknown) => {
+    if (!isFromMainWindow(e)) throw new Error(mt("main.engineBadArguments"));
+    const safeUrl = checkExternalUrl(url);
+    if (safeUrl) return shell.openExternal(safeUrl);
     return false;
   });
 }

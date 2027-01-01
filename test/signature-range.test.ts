@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import forge from "node-forge";
-import { PdfEngine } from "../src/engine/core.ts";
+import { mupdf, PdfEngine } from "../src/engine/core.ts";
 import { generateTestPfx } from "../src/engine/sign.ts";
-import { verifyPdfSignatures } from "../src/engine/sign-verify.ts";
+import { documentHasSignatures, verifyPdfSignatures } from "../src/engine/sign-verify.ts";
 import { translate } from "../src/shared/i18n.ts";
 import { sample } from "./fixtures.ts";
 
@@ -93,4 +93,50 @@ test("a change in a byte the range covers is still reported as tampered", () => 
   out[START - 400] ^= 1;
   const [s] = verifyPdfSignatures(out, "", "en");
   assert.notEqual(s?.status, "valid");
+});
+
+test("M1: verifyPdfSignatures separates integrity from offline certificate trust and flags expired certs", () => {
+  const [s] = verifyPdfSignatures(signed, "", "en");
+  assert.equal(s.status, "valid");
+  assert.equal(s.integrityValid, true);
+  assert.equal(s.trustVerified, false, "offline verification never claims CA trust");
+  assert.equal(s.certExpired, false);
+  assert.equal(s.selfSigned, true);
+
+  // Build an expired self-signed PFX and verify certExpired is true even though cryptographic integrity passes.
+  const keys = forge.pki.rsa.generateKeyPair(2048);
+  const expiredCert = forge.pki.createCertificate();
+  expiredCert.publicKey = keys.publicKey;
+  expiredCert.serialNumber = "02";
+  expiredCert.validity.notBefore = new Date("2020-01-01T00:00:00Z");
+  expiredCert.validity.notAfter = new Date("2021-01-01T00:00:00Z");
+  const attrs = [{ name: "commonName", value: "Expired Tester" }];
+  expiredCert.setSubject(attrs);
+  expiredCert.setIssuer(attrs);
+  expiredCert.sign(keys.privateKey, forge.md.sha256.create());
+  const p12Der = forge.asn1
+    .toDer(forge.pkcs12.toPkcs12Asn1(keys.privateKey, [expiredCert], "exp", { algorithm: "3des" }))
+    .getBytes();
+  const expPfx = Uint8Array.from(p12Der, (ch) => ch.charCodeAt(0) & 0xff);
+
+  const e = new PdfEngine();
+  e.open(sample(1), "expired-test");
+  const { bytes: expSigned } = e.signDigital({ pfxBytes: expPfx, password: "exp" });
+  e.close();
+
+  const [expSig] = verifyPdfSignatures(expSigned, "", "en");
+  assert.equal(expSig.integrityValid, true);
+  assert.equal(expSig.certExpired, true);
+  assert.equal(expSig.trustVerified, false);
+
+  // Early-exit documentHasSignatures agrees on signed and unsigned PDFs.
+  const signedDoc = mupdf.Document.openDocument(signed, "application/pdf").asPDF()!;
+  const plainDoc = mupdf.Document.openDocument(sample(2), "application/pdf").asPDF()!;
+  try {
+    assert.equal(documentHasSignatures(signedDoc), true);
+    assert.equal(documentHasSignatures(plainDoc), false);
+  } finally {
+    signedDoc.destroy();
+    plainDoc.destroy();
+  }
 });

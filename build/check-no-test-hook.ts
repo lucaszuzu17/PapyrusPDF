@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 import { TEST_HOOK_MARKER } from "../src/main/test-hook.ts";
 
 /** Text that only the hook's code contains; PAPIRO_E2E is the variable of the hook 1.0.2 was published with. */
-export const HOOK_SIGNS: readonly string[] = ["PAPYRUS_E2E", "PAPIRO_E2E", TEST_HOOK_MARKER];
+export const HOOK_SIGNS: readonly string[] = [
+  "PAPYRUS_E2E",
+  "PAPYRUS_E2E_PACKAGED",
+  "PAPIRO_E2E",
+  TEST_HOOK_MARKER,
+  "createTestHook",
+];
 
 const CODE_FILE = /\.(?:[cm]?js|html)$/i;
 

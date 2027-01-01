@@ -7,8 +7,10 @@ import type { EngineContext } from "../context.ts";
 // long after both modules have finished loading, and core.ts reads nothing from here while it loads.
 import { PdfEngine } from "../core.ts";
 import type { ProtectOptions } from "../engine-types.ts";
+import { assertPageRenderBudget, MAX_PIXMAP_DIM, MAX_RASTERIZE_DPI, RENDER_MAX_PIXELS } from "../render-limits.ts";
 import { SAVE_OPTIONS } from "../save-options.ts";
-import { scratch, serialize } from "./save.ts";
+import type { Rect } from "../types.ts";
+import { scratch } from "./save.ts";
 
 /**
  * Copy protected by a password. The open password is optional; the permissions
@@ -17,6 +19,12 @@ import { scratch, serialize } from "./save.ts";
 export function exportProtected(ctx: EngineContext, opts: ProtectOptions): Uint8Array {
   for (const p of [opts.userPassword, opts.ownerPassword]) {
     if (p && /[,=]/.test(p)) throw new Error(ctx.t("engine.passwordChars"));
+  }
+  if (
+    opts.imageOnly !== undefined &&
+    (!Number.isFinite(opts.imageOnly) || opts.imageOnly < 0 || opts.imageOnly > MAX_RASTERIZE_DPI)
+  ) {
+    throw new Error(ctx.t("main.engineBadArguments"));
   }
   // Never the same as the open password: whoever opens with it would be "owner" and the restrictions would not hold.
   const owner = opts.ownerPassword && opts.ownerPassword !== opts.userPassword ? opts.ownerPassword : randomPassword();
@@ -27,17 +35,22 @@ export function exportProtected(ctx: EngineContext, opts: ProtectOptions): Uint8
   if (perm.copy) P |= 16 | 512;
   if (perm.annotate) P |= 32 | 256;
   const pSigned = P | 0; // signed 32-bit integer
-  let base = serialize(ctx);
+  let base = ctx.engine.peekBytes();
   if (opts.recipient?.trim() || opts.imageOnly)
     base = recipientCopy(ctx, base, opts.recipient?.trim() ?? "", opts.imageOnly ?? 0);
   const src = scratch(ctx, base);
-  let o = `${SAVE_OPTIONS},encrypt=aes-256,owner-password=${owner},permissions=${pSigned}`;
-  if (opts.userPassword) o += `,user-password=${opts.userPassword}`;
-  const buf = src.saveToBuffer(o);
-  const out = new Uint8Array(buf.asUint8Array());
-  buf.destroy();
-  src.destroy();
-  return out;
+  try {
+    let o = `${SAVE_OPTIONS},encrypt=aes-256,owner-password=${owner},permissions=${pSigned}`;
+    if (opts.userPassword) o += `,user-password=${opts.userPassword}`;
+    const buf = src.saveToBuffer(o);
+    try {
+      return new Uint8Array(buf.asUint8Array());
+    } finally {
+      buf.destroy();
+    }
+  } finally {
+    src.destroy();
+  }
 }
 
 /**
@@ -70,41 +83,65 @@ function recipientCopy(ctx: EngineContext, bytes: Uint8Array, recipient: string,
  * Text, annotations and fields become part of the image: the text cannot be copied, searched or edited.
  */
 export function rasterize(ctx: EngineContext, dpi = 150): Uint8Array {
+  if (!Number.isFinite(dpi) || dpi <= 0 || dpi > MAX_RASTERIZE_DPI) throw new Error(ctx.t("main.engineBadArguments"));
   const src = ctx.d();
   const out = new mupdf.PDFDocument();
-  const n = src.countPages();
-  for (let i = 0; i < n; i++) {
-    const page = src.loadPage(i);
-    const [x0, y0, x1, y1] = page.getBounds();
-    const pix = page.toPixmap(mupdf.Matrix.scale(dpi / 72, dpi / 72), mupdf.ColorSpace.DeviceRGB, false, true);
-    const jpg = pix.asJPEG(85);
-    pix.destroy();
-    page.destroy();
-    const img = new mupdf.Image(jpg);
-    const w = x1 - x0,
-      h = y1 - y0;
-    const res = out.newDictionary();
-    const xo = out.newDictionary();
-    xo.put("Im0", out.addImage(img));
-    res.put("XObject", xo);
-    out.insertPage(-1, out.addPage([0, 0, w, h], 0, res, `q ${n3(w)} 0 0 ${n3(h)} 0 0 cm /Im0 Do Q`));
-    img.destroy();
+  try {
+    const n = src.countPages();
+    for (let i = 0; i < n; i++) {
+      const page = src.loadPage(i);
+      let jpg: Uint8Array;
+      let bounds: Rect;
+      try {
+        bounds = page.getBounds() as Rect;
+        assertPageRenderBudget(bounds, dpi / 72, RENDER_MAX_PIXELS, MAX_PIXMAP_DIM, ctx.lang);
+        const pix = page.toPixmap(mupdf.Matrix.scale(dpi / 72, dpi / 72), mupdf.ColorSpace.DeviceRGB, false, true);
+        try {
+          jpg = pix.asJPEG(85);
+        } finally {
+          pix.destroy();
+        }
+      } finally {
+        page.destroy();
+      }
+      const [x0, y0, x1, y1] = bounds;
+      const img = new mupdf.Image(jpg);
+      try {
+        const w = x1 - x0,
+          h = y1 - y0;
+        const res = out.newDictionary();
+        const xo = out.newDictionary();
+        xo.put("Im0", out.addImage(img));
+        res.put("XObject", xo);
+        out.insertPage(-1, out.addPage([0, 0, w, h], 0, res, `q ${n3(w)} 0 0 ${n3(h)} 0 0 cm /Im0 Do Q`));
+      } finally {
+        img.destroy();
+      }
+    }
+    const title = src.getMetaData("info:Title");
+    if (title) out.setMetaData("info:Title", title);
+    const buf = out.saveToBuffer(SAVE_OPTIONS);
+    try {
+      return new Uint8Array(buf.asUint8Array());
+    } finally {
+      buf.destroy();
+    }
+  } finally {
+    out.destroy();
   }
-  const title = src.getMetaData("info:Title");
-  if (title) out.setMetaData("info:Title", title);
-  const buf = out.saveToBuffer(SAVE_OPTIONS);
-  const bytes = new Uint8Array(buf.asUint8Array());
-  buf.destroy();
-  out.destroy();
-  return bytes;
 }
 
 /** Copy with no password and no restrictions (the document must be unlocked). */
 export function exportUnprotected(ctx: EngineContext): Uint8Array {
-  const src = scratch(ctx, serialize(ctx));
-  const buf = src.saveToBuffer(`${SAVE_OPTIONS},encrypt=none`);
-  const out = new Uint8Array(buf.asUint8Array());
-  buf.destroy();
-  src.destroy();
-  return out;
+  const src = scratch(ctx, ctx.engine.peekBytes());
+  try {
+    const buf = src.saveToBuffer(`${SAVE_OPTIONS},encrypt=none`);
+    try {
+      return new Uint8Array(buf.asUint8Array());
+    } finally {
+      buf.destroy();
+    }
+  } finally {
+    src.destroy();
+  }
 }

@@ -79,3 +79,15 @@ test("the save warning is shown only when a signed document will be rewritten", 
   assert.equal(shouldWarnBeforeSave(false, "normal"), false);
   assert.equal(shouldWarnBeforeSave(false, "rewrite"), false);
 });
+
+test("M1: OCR actions warn before running on a signed document and cancel cleanly", async () => {
+  const { confirm: cancel, asked: askedCancel } = confirmAnswering(false);
+  assert.equal(await guardEngineCall("ocrPages", true, cancel), false);
+  assert.equal(await guardEngineCall("ocrPage", true, cancel), false);
+  assert.deepEqual(askedCancel, ["ocrPages", "ocrPage"]);
+
+  const { confirm: allow, asked: askedAllow } = confirmAnswering(true);
+  assert.equal(await guardEngineCall("ocrPages", true, allow), true);
+  assert.equal(await guardEngineCall("ocrPages", false, cancel), true);
+  assert.deepEqual(askedAllow, ["ocrPages"]);
+});

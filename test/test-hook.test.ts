@@ -48,6 +48,14 @@ test("a build that contains the hook is reported, wherever it is (R6)", () => {
   withFolder(files, (folder) => {
     assert.deepEqual(findTestHook(folder), [`${join("main", "chunks", "hook.mjs")}: ${TEST_HOOK_MARKER}`]);
   });
+  withFolder(
+    { "main/index.js": "export function createTestHook() { return process.env.PAPYRUS_E2E_PACKAGED; }" },
+    (folder) => {
+      const found = findTestHook(folder);
+      assert.ok(found.some((x) => x.endsWith(": createTestHook")));
+      assert.ok(found.some((x) => x.endsWith(": PAPYRUS_E2E_PACKAGED")));
+    },
+  );
   const naming = sourceFiles("src/main").filter(({ text }) => /PAPYRUS_E2E|PAPIRO_E2E/.test(text));
   assert.deepEqual(
     naming.map(({ path }) => path),
