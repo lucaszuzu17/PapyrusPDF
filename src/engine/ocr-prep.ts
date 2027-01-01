@@ -8,6 +8,8 @@ import type { Rect } from "./types.ts";
 
 export type QuarterTurn = 0 | 90 | 180 | 270;
 
+const EMPTY_PNG = new Uint8Array(0);
+
 export interface OcrPrepResult {
   png: Uint8Array;
   gray: Uint8Array;
@@ -19,18 +21,19 @@ export interface OcrPrepResult {
 }
 
 /**
- * Cleans a page rendered in RGB before it goes to the OCR engine:
- * 1. Converts it to grey scale;
+ * Cleans a page rendered in RGB or Gray before it goes to the OCR engine:
+ * 1. Converts it to grey scale (no-op when already 1-channel);
  * 2. Estimates the local lighting map (paper background) and corrects uneven shadows/gradients;
  * 3. Applies adaptive contrast normalisation when the contrast is low or the paper is darkened;
  * 4. Detects a fine skew between -6° and +6° and straightens it if |angle| >= 0.25°.
+ * Pass `encodePng = false` when the recognizer consumes raw grayscale buffers directly (saves ~150 ms/page).
  */
-export function preprocessPixmapForOcr(pix: mupdf.Pixmap, skipDeskew = false): OcrPrepResult {
+export function preprocessPixmapForOcr(pix: mupdf.Pixmap, skipDeskew = false, encodePng = true): OcrPrepResult {
   const w = pix.getWidth();
   const h = pix.getHeight();
   const comps = pix.getNumberOfComponents();
   const src = pix.getPixels();
-  return preprocessPixelsForOcr(src, w, h, comps, skipDeskew);
+  return preprocessPixelsForOcr(src, w, h, comps, skipDeskew, encodePng);
 }
 
 /** Version that works on raw buffers (RGB or Gray), reused after the 90°/180°/270° auto-orientation. */
@@ -40,16 +43,21 @@ export function preprocessPixelsForOcr(
   h: number,
   comps: number,
   skipDeskew = false,
+  encodePng = true,
 ): OcrPrepResult {
   const n = w * h;
 
-  // 1. Grey scale
-  const gray = new Uint8Array(n);
-  if (comps >= 3) {
+  // 1. Grey scale (fast pass-through when already 1-channel Gray)
+  let gray: Uint8Array;
+  if (comps === 1 && src instanceof Uint8Array && src.length >= n) {
+    gray = src.length === n ? src : src.subarray(0, n);
+  } else if (comps >= 3) {
+    gray = new Uint8Array(n);
     for (let i = 0, p = 0; i < n; i++, p += comps) {
       gray[i] = (src[p] * 77 + src[p + 1] * 150 + src[p + 2] * 29) >> 8;
     }
   } else {
+    gray = new Uint8Array(n);
     for (let i = 0, p = 0; i < n; i++, p += comps) gray[i] = src[p];
   }
 
@@ -68,8 +76,8 @@ export function preprocessPixelsForOcr(
 
   // 0.1% percentile (real ink — pages with little text have <1% of ink) and mode of the paper (background)
   const lowTarget = Math.max(1, Math.floor(n * 0.001));
-  let acc = 0,
-    pLow = 0;
+  let acc = 0;
+  let pLow = 0;
   for (let v = 0; v < 256; v++) {
     acc += hist[v];
     if (acc >= lowTarget) {
@@ -77,8 +85,8 @@ export function preprocessPixelsForOcr(
       break;
     }
   }
-  let paperPeak = 255,
-    paperCount = 0;
+  let paperPeak = 255;
+  let paperCount = 0;
   for (let v = 140; v <= 250; v++) {
     if (hist[v] > paperCount) {
       paperCount = hist[v];
@@ -90,17 +98,20 @@ export function preprocessPixelsForOcr(
   let enhanced = shadowRemoved;
   if (pHigh - pLow > 18 && (pLow > 18 || pHigh < 242)) {
     enhanced = true;
-    const out = new Uint8Array(n);
+    // Build a 256-entry LUT instead of running floating-point curve math per pixel (~8.7M pixels at 300 DPI).
+    const lut = new Uint8Array(256);
     const hi = Math.max(pLow + 18, pHigh - 6);
     const span = Math.max(1, hi - pLow);
-    for (let i = 0; i < n; i++) {
-      let v = ((work[i] - pLow) * 255) / span;
+    for (let orig = 0; orig < 256; orig++) {
+      let v = ((orig - pLow) * 255) / span;
       if (v < 0) v = 0;
       else if (v > 255) v = 255;
       const t = v / 255;
       const curved = t < 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
-      out[i] = Math.round(v * 0.65 + curved * 255 * 0.35);
+      lut[orig] = Math.round(v * 0.65 + curved * 255 * 0.35);
     }
+    const out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) out[i] = lut[work[i]];
     work = out;
   }
 
@@ -110,18 +121,24 @@ export function preprocessPixelsForOcr(
     work = rotateGrayBilinear(work, w, h, -deskewDeg);
   }
 
-  // Packs it back into a MuPDF Gray Pixmap → PNG
-  const outPix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, w, h], false);
-  outPix.getPixels().set(work);
-  const png = new Uint8Array(outPix.asPNG());
-  outPix.destroy();
+  // Only encode PNG when the caller actually needs PNG bytes (e.g. Tesseract); PaddleOCR consumes `gray` directly.
+  let png: Uint8Array = EMPTY_PNG;
+  if (encodePng) {
+    const outPix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, w, h], false);
+    try {
+      outPix.getPixels().set(work);
+      png = new Uint8Array(outPix.asPNG());
+    } finally {
+      outPix.destroy();
+    }
+  }
   return { png, gray: work, width: w, height: h, deskewDeg, enhanced, shadowRemoved };
 }
 
 /**
- * Estimates the local brightness of the paper, ignoring ink strokes (maximum per 8×8 block + smoothing
+ * Estimates the local brightness of the paper, ignoring ink strokes (maximum per block + smoothing
  * by an integral image over a window of ~6% of the page). If there is a strong shadow gradient
- * (difference >= 28 between regions of paper), divides the image by the background map.
+ * (difference >= 24 between regions of paper), divides the image by the background map.
  */
 function removeUnevenIllumination(gray: Uint8Array, w: number, h: number): Uint8Array | null {
   if (w < 120 || h < 120) return null;
@@ -138,8 +155,8 @@ function removeUnevenIllumination(gray: Uint8Array, w: number, h: number): Uint8
     for (let gx = 0; gx < gw; gx++) {
       const x0 = gx * cell;
       const x1 = Math.min(w, x0 + cell);
-      let max1 = 0,
-        max2 = 0;
+      let max1 = 0;
+      let max2 = 0;
       for (let y = y0; y < y1; y += 2) {
         const row = y * w;
         for (let x = x0; x < x1; x += 2) {
@@ -156,7 +173,7 @@ function removeUnevenIllumination(gray: Uint8Array, w: number, h: number): Uint8
     }
   }
 
-  // 2. 2D integral image on the reduced grid, to smooth with a large radius (~8% of the width)
+  // 2. 2D integral image on the reduced grid, to smooth with a large radius (~6% of the page)
   const iw = gw + 1;
   const integral = new Float64Array(iw * (gh + 1));
   for (let y = 0; y < gh; y++) {
@@ -172,8 +189,8 @@ function removeUnevenIllumination(gray: Uint8Array, w: number, h: number): Uint8
 
   const rad = Math.max(4, Math.min(18, Math.round(Math.max(gw, gh) * 0.06)));
   const bg = new Float32Array(gw * gh);
-  let bgMin = 255,
-    bgMax = 0;
+  let bgMin = 255;
+  let bgMax = 0;
   // Measures the variation without the outermost border (2 cells), so that a thin black margin does not trigger it
   const pad = Math.min(2, Math.floor(Math.min(gw, gh) / 6));
   for (let y = 0; y < gh; y++) {
@@ -196,25 +213,41 @@ function removeUnevenIllumination(gray: Uint8Array, w: number, h: number): Uint8
   if (bgMax - bgMin < 24 || bgMin < 30) return null;
 
   // 3. Divides each pixel by the bilinearly interpolated background → even paper at ~248
+  const x0Tab = new Int32Array(w);
+  const x1Tab = new Int32Array(w);
+  const txTab = new Float32Array(w);
+  const invCell = 1 / cell;
+  const maxGx = gw - 1;
+  for (let x = 0; x < w; x++) {
+    const fx = Math.max(0, Math.min(maxGx, (x + 0.5) * invCell - 0.5));
+    const ix0 = fx | 0;
+    x0Tab[x] = ix0;
+    x1Tab[x] = ix0 < maxGx ? ix0 + 1 : maxGx;
+    txTab[x] = fx - ix0;
+  }
+
   const out = new Uint8Array(w * h);
+  const maxGy = gh - 1;
   for (let y = 0; y < h; y++) {
-    const fy = (y + 0.5) / cell - 0.5;
-    const y0 = Math.max(0, Math.min(gh - 1, Math.floor(fy)));
-    const y1 = Math.min(gh - 1, y0 + 1);
-    const ty = Math.max(0, Math.min(1, fy - y0));
+    const fy = Math.max(0, Math.min(maxGy, (y + 0.5) * invCell - 0.5));
+    const y0 = fy | 0;
+    const y1 = y0 < maxGy ? y0 + 1 : maxGy;
+    const ty = fy - y0;
     const row = y * w;
     const bgR0 = y0 * gw;
     const bgR1 = y1 * gw;
     for (let x = 0; x < w; x++) {
-      const fx = (x + 0.5) / cell - 0.5;
-      const x0 = Math.max(0, Math.min(gw - 1, Math.floor(fx)));
-      const x1 = Math.min(gw - 1, x0 + 1);
-      const tx = Math.max(0, Math.min(1, fx - x0));
-      const b0 = bg[bgR0 + x0] + (bg[bgR0 + x1] - bg[bgR0 + x0]) * tx;
-      const b1 = bg[bgR1 + x0] + (bg[bgR1 + x1] - bg[bgR1 + x0]) * tx;
-      const localBg = Math.max(36, b0 + (b1 - b0) * ty);
-      const v = (gray[row + x] * 248) / localBg;
-      out[row + x] = v >= 255 ? 255 : v <= 0 ? 0 : Math.round(v);
+      const ix0 = x0Tab[x];
+      const ix1 = x1Tab[x];
+      const tx = txTab[x];
+      const a0 = bg[bgR0 + ix0];
+      const a1 = bg[bgR1 + ix0];
+      const b0 = a0 + (bg[bgR0 + ix1] - a0) * tx;
+      const b1 = a1 + (bg[bgR1 + ix1] - a1) * tx;
+      const localBg = b0 + (b1 - b0) * ty;
+      const denom = Math.max(localBg, 36);
+      const v = (gray[row + x] * 248) / denom;
+      out[row + x] = v >= 255 ? 255 : v <= 0 ? 0 : (v + 0.5) | 0;
     }
   }
   return out;
@@ -234,9 +267,67 @@ export function rotatePixels90(
   const outW = cwDeg === 180 ? w : h;
   const outH = cwDeg === 180 ? h : w;
   const out = new Uint8Array(outW * outH * comps);
+
+  if (comps === 1) {
+    if (cwDeg === 90) {
+      for (let y = 0; y < h; y++) {
+        const nx = h - 1 - y;
+        const sRow = y * w;
+        for (let x = 0; x < w; x++) out[x * outW + nx] = src[sRow + x];
+      }
+    } else if (cwDeg === 180) {
+      const total = w * h;
+      for (let i = 0; i < total; i++) out[total - 1 - i] = src[i];
+    } else {
+      for (let y = 0; y < h; y++) {
+        const sRow = y * w;
+        for (let x = 0; x < w; x++) out[(w - 1 - x) * outW + y] = src[sRow + x];
+      }
+    }
+    return { pixels: out, width: outW, height: outH };
+  }
+
+  if (comps === 3) {
+    if (cwDeg === 90) {
+      for (let y = 0; y < h; y++) {
+        const nx = h - 1 - y;
+        const sRow = y * w * 3;
+        for (let x = 0; x < w; x++) {
+          const si = sRow + x * 3;
+          const di = (x * outW + nx) * 3;
+          out[di] = src[si];
+          out[di + 1] = src[si + 1];
+          out[di + 2] = src[si + 2];
+        }
+      }
+    } else if (cwDeg === 180) {
+      const total = w * h;
+      for (let i = 0; i < total; i++) {
+        const si = i * 3;
+        const di = (total - 1 - i) * 3;
+        out[di] = src[si];
+        out[di + 1] = src[si + 1];
+        out[di + 2] = src[si + 2];
+      }
+    } else {
+      for (let y = 0; y < h; y++) {
+        const sRow = y * w * 3;
+        for (let x = 0; x < w; x++) {
+          const si = sRow + x * 3;
+          const di = ((w - 1 - x) * outW + y) * 3;
+          out[di] = src[si];
+          out[di + 1] = src[si + 1];
+          out[di + 2] = src[si + 2];
+        }
+      }
+    }
+    return { pixels: out, width: outW, height: outH };
+  }
+
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      let nx: number, ny: number;
+      let nx: number;
+      let ny: number;
       if (cwDeg === 90) {
         nx = h - 1 - y;
         ny = x;
@@ -261,13 +352,16 @@ function detectSkewAngle(gray: Uint8Array, w: number, h: number): number {
   const sh = Math.floor(h / step);
   if (sw < 40 || sh < 40) return 0;
 
-  // Collects dark blocks (the minimum per step×step cell preserves thin text strokes at 300 dpi)
-  const ptsX: number[] = [];
-  const ptsY: number[] = [];
-  const cx = sw / 2,
-    cy = sh / 2;
+  // Collects dark blocks into flat Float32Arrays (no boxed JS number arrays).
+  const maxPts = sw * sh;
+  const ptsX = new Float32Array(maxPts);
+  const ptsY = new Float32Array(maxPts);
+  let ptCount = 0;
+  const cx = sw / 2;
+  const cy = sh / 2;
   for (let by = 0; by < sh; by++) {
     const y0 = by * step;
+    const py = by - cy;
     for (let bx = 0; bx < sw; bx++) {
       const x0 = bx * step;
       let dark = false;
@@ -281,29 +375,37 @@ function detectSkewAngle(gray: Uint8Array, w: number, h: number): number {
         }
       }
       if (dark) {
-        ptsX.push(bx - cx);
-        ptsY.push(by - cy);
+        ptsX[ptCount] = bx - cx;
+        ptsY[ptCount] = py;
+        ptCount++;
       }
     }
   }
-  if (ptsX.length < 60) return 0;
+  if (ptCount < 60) return 0;
 
+  // Single reusable bin buffer across all coarse + fine angle evaluations.
+  const bins = new Int32Array(sh + 4);
   const scoreAngle = (deg: number): number => {
     const rad = (deg * Math.PI) / 180;
-    const sin = Math.sin(rad),
-      cos = Math.cos(rad);
-    const bins = new Int32Array(sh + 4);
-    for (let i = 0; i < ptsX.length; i++) {
-      const ry = Math.round(ptsX[i] * sin + ptsY[i] * cos + cy);
+    const sin = Math.sin(rad);
+    const cos = Math.cos(rad);
+    bins.fill(0);
+    const cyHalf = cy + 0.5;
+    for (let i = 0; i < ptCount; i++) {
+      const ry = (ptsX[i] * sin + ptsY[i] * cos + cyHalf) | 0;
       if (ry >= 0 && ry < sh) bins[ry]++;
     }
     let sumSq = 0;
-    for (let y = 0; y < sh; y++) sumSq += bins[y] * bins[y];
+    for (let y = 0; y < sh; y++) {
+      const b = bins[y];
+      sumSq += b * b;
+    }
     return sumSq;
   };
 
+  const zeroScore = scoreAngle(0);
   let bestDeg = 0;
-  let bestScore = scoreAngle(0);
+  let bestScore = zeroScore;
   for (let deg = -6; deg <= 6; deg += 0.5) {
     if (deg === 0) continue;
     const sc = scoreAngle(deg);
@@ -315,13 +417,13 @@ function detectSkewAngle(gray: Uint8Array, w: number, h: number): number {
   const coarse = bestDeg;
   for (let deg = coarse - 0.6; deg <= coarse + 0.601; deg += 0.1) {
     const d = Math.round(deg * 10) / 10;
+    if (d === coarse) continue;
     const sc = scoreAngle(d);
     if (sc > bestScore) {
       bestScore = sc;
       bestDeg = d;
     }
   }
-  const zeroScore = scoreAngle(0);
   if (bestScore < zeroScore * 1.02) return 0;
   return -bestDeg;
 }
@@ -330,30 +432,32 @@ function rotateGrayBilinear(gray: Uint8Array, w: number, h: number, deg: number)
   const out = new Uint8Array(w * h);
   out.fill(255);
   const rad = (deg * Math.PI) / 180;
-  const cos = Math.cos(rad),
-    sin = Math.sin(rad);
-  const cx = w / 2,
-    cy = h / 2;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const cx = w / 2;
+  const cy = h / 2;
+  const wLim = w - 1;
+  const hLim = h - 1;
   for (let y = 0; y < h; y++) {
     const dy = y - cy;
     const row = y * w;
+    const sxBase = dy * sin + cx;
+    const syBase = dy * cos + cy;
     for (let x = 0; x < w; x++) {
       const dx = x - cx;
-      const sx = dx * cos + dy * sin + cx;
-      const sy = -dx * sin + dy * cos + cy;
-      const ix = Math.floor(sx),
-        iy = Math.floor(sy);
-      if (ix < 0 || iy < 0 || ix >= w - 1 || iy >= h - 1) continue;
-      const fx = sx - ix,
-        fy = sy - iy;
+      const sx = dx * cos + sxBase;
+      const sy = -dx * sin + syBase;
+      const ix = sx | 0;
+      const iy = sy | 0;
+      if (sx < 0 || sy < 0 || ix >= wLim || iy >= hLim) continue;
+      const fx = sx - ix;
+      const fy = sy - iy;
       const idx = iy * w + ix;
-      const v00 = gray[idx],
-        v10 = gray[idx + 1];
-      const v01 = gray[idx + w],
-        v11 = gray[idx + w + 1];
-      const top = v00 + (v10 - v00) * fx;
-      const bot = v01 + (v11 - v01) * fx;
-      out[row + x] = Math.round(top + (bot - top) * fy);
+      const v00 = gray[idx];
+      const v01 = gray[idx + w];
+      const top = v00 + (gray[idx + 1] - v00) * fx;
+      const bot = v01 + (gray[idx + w + 1] - v01) * fx;
+      out[row + x] = (top + (bot - top) * fy + 0.5) | 0;
     }
   }
   return out;
@@ -363,23 +467,23 @@ function rotateGrayBilinear(gray: Uint8Array, w: number, h: number, deg: number)
 export function unrotateOcrBox(bbox: Rect, width: number, height: number, deskewDeg: number): Rect {
   if (Math.abs(deskewDeg) < 0.25) return bbox;
   const rad = (deskewDeg * Math.PI) / 180;
-  const cos = Math.cos(rad),
-    sin = Math.sin(rad);
-  const cx = width / 2,
-    cy = height / 2;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const cx = width / 2;
+  const cy = height / 2;
   const corners: [number, number][] = [
     [bbox[0], bbox[1]],
     [bbox[2], bbox[1]],
     [bbox[0], bbox[3]],
     [bbox[2], bbox[3]],
   ];
-  let x0 = Infinity,
-    y0 = Infinity,
-    x1 = -Infinity,
-    y1 = -Infinity;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
   for (const [px, py] of corners) {
-    const dx = px - cx,
-      dy = py - cy;
+    const dx = px - cx;
+    const dy = py - cy;
     const ox = dx * cos - dy * sin + cx;
     const oy = dx * sin + dy * cos + cy;
     if (ox < x0) x0 = ox;
