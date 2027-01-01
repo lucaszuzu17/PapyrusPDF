@@ -15,6 +15,7 @@ import type {
   Rect,
   SmartRedactRequest,
 } from "../../engine/types.ts";
+import type { EngineCallMeta } from "../../preload/index.ts";
 import type { EngineActionArgs, EngineActionResult, RendererActionName } from "../../shared/engine-actions.ts";
 import { guardEngineCall, RewriteCancelledError, type RewriteConfirm } from "./rewrite-guard.ts";
 
@@ -36,6 +37,9 @@ export const setEngineDoc = (id: number) => {
 export const engineDoc = () => activeDoc;
 /** Frees the document of a closed tab. */
 export const disposeDoc = (id: number) => window.papyrus.engine(id, "dispose");
+/** Cancels any queued or in-flight engine call tagged with `cancelKey`. */
+export const cancelEngineKey = (cancelKey: string): Promise<void> =>
+  window.papyrus.cancelEngineKey ? window.papyrus.cancelEngineKey(cancelKey) : Promise.resolve();
 
 // The app's own "signatures will no longer be valid" dialog, registered by state.tsx. Until it is
 // registered, a rewriting action on a signed document is cancelled rather than run unasked.
@@ -49,15 +53,23 @@ export const setRewriteConfirm = (confirm: RewriteConfirm | null) => {
  * Names, arguments and results are typed from the allowed-action list (src/shared/engine-actions.ts).
  */
 function engineFor(doc: () => number) {
-  const call = async <N extends RendererActionName>(
+  const invoke = async <N extends RendererActionName>(
     method: N,
-    ...args: EngineActionArgs<N>
+    args: EngineActionArgs<N>,
+    meta?: EngineCallMeta,
   ): Promise<EngineActionResult<N>> => {
     const id = doc(); // the tab at the moment of the call, even if the person switches tabs while asked
     const signed = () => window.papyrus.engine(id, "hasSignatures");
     if (!(await guardEngineCall(method, signed, rewriteConfirm))) throw new RewriteCancelledError(method);
+    if (meta && typeof window.papyrus.engineWithMeta === "function") {
+      return window.papyrus.engineWithMeta(id, method, args, meta);
+    }
     return window.papyrus.engine(id, method, ...args);
   };
+  const call = <N extends RendererActionName>(
+    method: N,
+    ...args: EngineActionArgs<N>
+  ): Promise<EngineActionResult<N>> => invoke(method, args);
   return {
     open: (bytes: Uint8Array, name: string) => call("open", bytes, name),
     needsPassword: () => call("needsPassword"),
@@ -72,7 +84,15 @@ function engineFor(doc: () => number) {
     saveMode: () => call("saveMode"),
     undo: () => call("undo"),
     redo: () => call("redo"),
-    render: (page: number, scale: number) => call("render", page, scale),
+    render: (page: number, scale: number, meta?: EngineCallMeta) => {
+      const id = doc();
+      const isThumb = scale <= 0.4;
+      const effectiveMeta: EngineCallMeta = meta ?? {
+        priority: isThumb ? "normal" : "urgent",
+        cancelKey: `${isThumb ? "thumb" : "page"}:${id}:${page}`,
+      };
+      return invoke("render", [page, scale], effectiveMeta);
+    },
     pageText: (page: number) => call("pageText", page),
     search: (q: string) => call("search", q),
     annotations: (page: number) => call("annotations", page),
@@ -99,6 +119,7 @@ function engineFor(doc: () => number) {
       quality: "neural" | "best" | "fast" = "neural",
       cleanup = true,
     ) => call("ocrPages", pages, dpi, langs, quality, cleanup),
+    cancelOcr: () => call("cancelOcr"),
     peekBytes: () => call("peekBytes"),
     draftBytes: () => call("draftBytes"),
     createField: (spec: CreateFieldSpec) => call("createField", spec),

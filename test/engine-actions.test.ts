@@ -56,6 +56,7 @@ const API_CALLS: { [K in keyof Proxy]: Parameters<Proxy[K]> } = {
   ],
   scannedPages: [],
   ocrPages: [[0], "por+eng", 300, "neural", true],
+  cancelOcr: [],
   peekBytes: [],
   draftBytes: [],
   createField: [{ page: 0, kind: "text", name: "name", rect: [0, 0, 90, 20] }],
@@ -167,13 +168,14 @@ test("every engine action the click-through tests and the main process ask for i
   const clickThrough = asked(clickThroughFiles(), /\b(?:engine|callEngine)\(\s*"(\w+)"/g);
   const main = asked(mainFiles, /\bcallEngine\(\s*"(\w+)"/g);
   for (const name of ["info", "pageText", "unlock", "dispose"]) assert.ok(clickThrough.includes(name), name);
-  assert.deepEqual(main.sort(), ["info", "printFiles"]);
+  assert.deepEqual(main.sort(), ["info", "printFiles", "writeRecoveryDraft"]);
   for (const name of [...clickThrough, ...main]) assert.ok(isEngineAction(name), `"${name}" must be on the list`);
 
   assert.equal(checkEngineCall("open", [BYTES, "copy"], "main"), null);
   assert.equal(checkEngineCall("printFiles", ["C:\\tmp\\print", 200, undefined], "main"), null, "all pages");
   const printOptions = { forceImage: false, autoRotate: false, includeAnnots: true, grayscale: false };
   assert.equal(checkEngineCall("printFiles", ["C:\\tmp\\print", 300, [0, 1], printOptions], "main"), null);
+  assert.equal(checkEngineCall("writeRecoveryDraft", ["C:\\tmp\\draft.tmp", 25_000_000], "main"), null);
 });
 
 test("every listed engine action exists on the engine, and every rewriting action is listed", () => {
@@ -182,6 +184,7 @@ test("every listed engine action exists on the engine, and every rewriting actio
     "dispose",
     "scannedPages",
     "ocrPages",
+    "cancelOcr",
     "exportImages",
     "saveDocx",
     "saveText",
@@ -189,6 +192,7 @@ test("every listed engine action exists on the engine, and every rewriting actio
     "saveCommentsSummary",
     "batchProcess",
     "printFiles",
+    "writeRecoveryDraft",
   ];
   const missing = Object.keys(ENGINE_ACTIONS).filter((name) => typeof engine[name] !== "function");
   assert.deepEqual(missing.sort(), workerOnly.sort());
@@ -227,6 +231,12 @@ test("wrong, missing and extra arguments are refused", () => {
     ["open", [[1, 2, 3], "a"]],
     ["render", [0, Number.POSITIVE_INFINITY]],
     ["render", [0, 0]],
+    ["render", [0, 33]],
+    ["pageImage", [0, 1201, "png"]],
+    ["exportImages", ["C:\\out", "doc", [0], 1201, "png"]],
+    ["ocrPages", [[0], 1201, "por", "neural", true]],
+    ["exportProtected", [{ permissions: { print: true, copy: true, edit: true, annotate: true }, imageOnly: -1 }]],
+    ["exportProtected", [{ permissions: { print: true, copy: true, edit: true, annotate: true }, imageOnly: 601 }]],
     ["deletePages", [[0, -1]]],
     ["deletePages", [0]],
     ["split", [0]],
@@ -272,9 +282,20 @@ test("main-only actions are refused for the renderer, and every refusal has a me
   assert.equal(checkEngineCall("printFiles", args, "main"), null);
   assert.equal(checkEngineCall("printFiles", ["print", 200, [0]], "main"), "badArguments", "main is checked too");
   const mainOnly = Object.entries(ENGINE_ACTIONS).filter(([, entry]) => entry.caller === "main");
-  assert.deepEqual(
-    mainOnly.map(([name]) => name),
-    ["printFiles"],
+  assert.deepEqual(mainOnly.map(([name]) => name).sort(), ["printFiles", "writeRecoveryDraft"]);
+  assert.equal(checkEngineCall("writeRecoveryDraft", ["C:\\tmp\\draft.tmp", 25_000_000], "renderer"), "mainOnly");
+  assert.equal(checkEngineCall("writeRecoveryDraft", ["draft.tmp", 25_000_000], "main"), "badArguments");
+  assert.equal(checkEngineCall("printFiles", ["C:\\tmp\\print", 1201, [0]], "main"), "badArguments");
+  assert.equal(checkEngineCall("cancelOcr", [], "renderer"), null);
+  assert.equal(checkEngineCall("render", [0, 12], "renderer"), null);
+  assert.equal(checkEngineCall("pageImage", [0, 600, "png"], "renderer"), null);
+  assert.equal(
+    checkEngineCall(
+      "exportProtected",
+      [{ permissions: { print: true, copy: true, edit: true, annotate: true }, imageOnly: 300 }],
+      "renderer",
+    ),
+    null,
   );
 
   const keys = ["main.engineUnknownAction", "main.engineMainOnly", "main.engineBadArguments"] as const;

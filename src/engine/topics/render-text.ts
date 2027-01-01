@@ -3,6 +3,7 @@ import type { EngineContext } from "../context.ts";
 import type { Recognizer } from "../engine-types.ts";
 import { isSymbolicFont } from "../fontname.ts";
 import { mergeQuads, quadsBounds, splitTextBlocks, toRGB } from "../geometry.ts";
+import { assertPageRenderBudget, MAX_PIXMAP_DIM, MAX_RENDER_SCALE, RENDER_MAX_PIXELS } from "../render-limits.ts";
 import { pageType3Fonts, type Type3FontInfo, type3FontObjNum } from "../type3.ts";
 import { recoverType3Font, type Type3Recovered } from "../type3-recovery.ts";
 import type { Quad, Rect, RGB, SearchHit, TextBlock, TextLine } from "../types.ts";
@@ -15,12 +16,17 @@ export function render(
   index: number,
   scale: number,
 ): { width: number; height: number; rgba: Uint8ClampedArray } {
+  if (!Number.isFinite(scale) || scale <= 0 || scale > MAX_RENDER_SCALE) {
+    throw new Error(ctx.t("main.engineBadArguments"));
+  }
   const page = ctx.d().loadPage(index);
   let pix: mupdf.Pixmap | null = null;
   let dev: mupdf.DrawDevice | null = null;
   try {
+    const bounds = page.getBounds() as [number, number, number, number];
+    assertPageRenderBudget(bounds, scale, RENDER_MAX_PIXELS, MAX_PIXMAP_DIM, ctx.lang);
     const m = mupdf.Matrix.scale(scale, scale);
-    const bbox = mupdf.Rect.transform(page.getBounds(), m);
+    const bbox = mupdf.Rect.transform(bounds, m);
     const ibox: Rect = [Math.floor(bbox[0]), Math.floor(bbox[1]), Math.ceil(bbox[2]), Math.ceil(bbox[3])];
     pix = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, ibox, true);
     pix.clear(255);
@@ -36,9 +42,14 @@ export function render(
 }
 
 export function renderPng(ctx: EngineContext, index: number, scale: number): Uint8Array {
+  if (!Number.isFinite(scale) || scale <= 0 || scale > MAX_RENDER_SCALE) {
+    throw new Error(ctx.t("main.engineBadArguments"));
+  }
   const page = ctx.d().loadPage(index);
   let pix: mupdf.Pixmap | null = null;
   try {
+    const bounds = page.getBounds() as [number, number, number, number];
+    assertPageRenderBudget(bounds, scale, RENDER_MAX_PIXELS, MAX_PIXMAP_DIM, ctx.lang);
     pix = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false, true);
     return new Uint8Array(pix.asPNG());
   } finally {

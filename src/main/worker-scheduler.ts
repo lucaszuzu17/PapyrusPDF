@@ -77,6 +77,7 @@ export interface SchedulerStats {
 
 interface Waiter<T> {
   id: number;
+  cancelKey?: string;
   cancelled: boolean;
   resolve: (res: ScheduledResult<T>) => void;
   reject: (err: unknown) => void;
@@ -89,7 +90,6 @@ interface TaskEntry<T = unknown> {
   docId: number;
   priority: number;
   mode: TaskMode;
-  cancelKey?: string;
   dedupeKey?: string;
   state: EntryState;
   waitStartMs: number;
@@ -150,7 +150,7 @@ export class WorkerScheduler {
         this.coalescedCount++;
         if (priority < existing.priority) existing.priority = priority;
         return new Promise<ScheduledResult<T>>((resolve, reject) => {
-          const waiter: Waiter<T> = { id, cancelled: false, resolve, reject };
+          const waiter: Waiter<T> = { id, cancelKey: spec.cancelKey, cancelled: false, resolve, reject };
           existing.waiters.push(waiter);
           this.waiterIndex.set(id, { entry: existing as TaskEntry, waiter: waiter as Waiter<unknown> });
           this.schedulePump();
@@ -164,13 +164,12 @@ export class WorkerScheduler {
 
     const now = this.now();
     return new Promise<ScheduledResult<T>>((resolve, reject) => {
-      const waiter: Waiter<T> = { id, cancelled: false, resolve, reject };
+      const waiter: Waiter<T> = { id, cancelKey: spec.cancelKey, cancelled: false, resolve, reject };
       const entry: TaskEntry<T> = {
         seq: ++this.seqCounter,
         docId: spec.docId,
         priority,
         mode,
-        cancelKey: spec.cancelKey,
         dedupeKey: spec.dedupeKey,
         state: "queued",
         waitStartMs: now,
@@ -204,13 +203,7 @@ export class WorkerScheduler {
   }
 
   cancelByKey(cancelKey: string, reason = "Task cancelled"): number {
-    let count = 0;
-    for (const entry of [...this.allActive]) {
-      if (entry.cancelKey !== cancelKey) continue;
-      count += this.rejectEntryWaiters(entry, reason);
-      this.abortEntry(entry, reason);
-    }
-    return count;
+    return this.cancelMatchingWaiters(cancelKey, reason, false);
   }
 
   cancelDoc(docId: number, opts?: { readsOnly?: boolean; reason?: string }): number {
@@ -268,18 +261,27 @@ export class WorkerScheduler {
   }
 
   private supersedeByKey(cancelKey: string): void {
-    const reason = "Superseded by newer request";
-    for (const entry of [...this.queued]) {
-      if (entry.cancelKey !== cancelKey) continue;
-      this.rejectEntryWaiters(entry, reason);
-      this.abortEntry(entry, reason);
-    }
+    this.cancelMatchingWaiters(cancelKey, "Superseded by newer request", true);
+  }
+
+  private cancelMatchingWaiters(cancelKey: string, reason: string, readsOnlyActive: boolean): number {
+    let count = 0;
     for (const entry of [...this.allActive]) {
-      if (entry.cancelKey !== cancelKey || entry.mode !== "read") continue;
-      if (entry.state === "running" || entry.state === "yielding" || entry.state === "yielded") {
-        entry.controller.abort();
+      const matching = entry.waiters.filter((w) => !w.cancelled && w.cancelKey === cancelKey);
+      if (!matching.length) continue;
+      if (readsOnlyActive && entry.state !== "queued" && entry.mode !== "read") continue;
+      for (const waiter of matching) {
+        waiter.cancelled = true;
+        this.waiterIndex.delete(waiter.id);
+        this.cancelledCount++;
+        count++;
+        waiter.reject(new SchedulerCancelledError(reason));
+      }
+      if (!entry.waiters.some((w) => !w.cancelled)) {
+        this.abortEntry(entry, reason);
       }
     }
+    return count;
   }
 
   private rejectEntryWaiters(entry: TaskEntry, reason: string): number {

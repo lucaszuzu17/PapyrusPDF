@@ -423,3 +423,114 @@ test("cancelDoc cancels only reads when readsOnly=true and cancels everything wh
   await assert.rejects(pRead3, SchedulerCancelledError);
   await assert.rejects(pWrite3, SchedulerCancelledError);
 });
+
+test("superseding one slot cancelKey does not reject another coalesced slot on the same dedupeKey", async () => {
+  const sched = new WorkerScheduler();
+  const gate = deferred();
+  const pGate = sched.enqueue({ docId: 0, priority: "urgent", run: () => gate.promise });
+
+  let runCalls = 0;
+  const runOnce = (delta: number, value: string) => {
+    runCalls += delta;
+    return value;
+  };
+  const pSlotA = sched.enqueue({
+    id: 201,
+    docId: 1,
+    priority: "normal",
+    mode: "read",
+    cancelKey: "thumb:1:0",
+    dedupeKey: "render:1:0:10000",
+    run: () => runOnce(1, "v1"),
+  });
+  const pSlotB = sched.enqueue({
+    id: 202,
+    docId: 1,
+    priority: "urgent",
+    mode: "read",
+    cancelKey: "page:1:0",
+    dedupeKey: "render:1:0:10000",
+    run: () => runOnce(10, "never"),
+  });
+  // Superseding thumb:1:0 rejects ONLY pSlotA; pSlotB still runs and resolves.
+  const pSlotA2 = sched.enqueue({
+    id: 203,
+    docId: 1,
+    priority: "normal",
+    mode: "read",
+    cancelKey: "thumb:1:0",
+    dedupeKey: "render:1:0:20000",
+    run: () => "v2",
+  });
+
+  gate.resolve();
+  await pGate;
+  await assert.rejects(pSlotA, SchedulerCancelledError);
+  assert.equal(await pSlotB, "v1");
+  assert.equal(await pSlotA2, "v2");
+  assert.equal(runCalls, 1);
+});
+
+test("superseding a yielded read wakes it immediately so write barriers on the same doc are not stalled", async () => {
+  const sched = new WorkerScheduler({ yieldSliceMs: 0, starvationQuota: 100 });
+  const yieldedStarted = deferred();
+  const urgentGate = deferred();
+  const trace: string[] = [];
+  const mark = (tag: string, value: string) => {
+    trace.push(tag);
+    return value;
+  };
+
+  const pBg = sched.enqueue({
+    id: 301,
+    docId: 1,
+    priority: "background",
+    mode: "read",
+    cancelKey: "scan:1",
+    run: async (ctx) => {
+      trace.push("bg-step0");
+      yieldedStarted.resolve();
+      await ctx.yieldIfNeeded();
+      trace.push("bg-step1-never");
+    },
+  });
+  await yieldedStarted.promise;
+
+  // Block the active slot on doc 2 so pBg parks in `yielded`.
+  const pUrgentDoc2 = sched.enqueue({
+    id: 302,
+    docId: 2,
+    priority: "urgent",
+    mode: "read",
+    run: async () => {
+      await urgentGate.promise;
+      trace.push("doc2-done");
+    },
+  });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const pWriteDoc1 = sched.enqueue({
+    id: 303,
+    docId: 1,
+    priority: "interactive",
+    mode: "write",
+    run: () => mark("doc1-write", "written"),
+  });
+  // Supersede scan:1 while pBg is yielded -> wakes and exits immediately so pWriteDoc1 runs after doc2.
+  const pBg2 = sched.enqueue({
+    id: 304,
+    docId: 1,
+    priority: "background",
+    mode: "read",
+    cancelKey: "scan:1",
+    run: () => mark("bg2-after-write", "ok"),
+  });
+
+  urgentGate.resolve();
+  await pUrgentDoc2;
+  await assert.rejects(pBg, SchedulerCancelledError);
+  assert.equal(await pWriteDoc1, "written");
+  assert.equal(await pBg2, "ok");
+  assert.deepEqual(trace, ["bg-step0", "doc2-done", "doc1-write", "bg2-after-write"]);
+});
